@@ -171,7 +171,7 @@ public class IndexModel : PageModel
         int? currentHp,
         int? maxHp)
     {
-        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return Forbid();
+        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return StatusCode(403);
         try
         {
             _encounterState.UpdateCombatant(
@@ -263,7 +263,7 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostAdjustHp(Guid id, int amount)
     {
-        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return Forbid();
+        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return StatusCode(403);
         try
         {
             _encounterState.AdjustHp(
@@ -290,7 +290,7 @@ public class IndexModel : PageModel
     Guid id,
     int? currentHp)
     {
-        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return Forbid();
+        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return StatusCode(403);
         if (!currentHp.HasValue)
         {
             ModelState.AddModelError(
@@ -332,7 +332,7 @@ public class IndexModel : PageModel
     Guid id,
     int temporaryHp)
     {
-        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return Forbid();
+        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return StatusCode(403);
         try
         {
             _encounterState.SetTemporaryHp(

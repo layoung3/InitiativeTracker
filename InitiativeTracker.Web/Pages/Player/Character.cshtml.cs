@@ -545,6 +545,7 @@ public class CharacterModel : PageModel
     public async Task<IActionResult> OnPostJoinEncounterAsync(Guid id, int initiative)
     {
         var failure = ValidateOwnedCharacter(id, out _, out var profileId);
+        if (failure is ForbidResult) return StatusCode(403);
         if (failure is not null) return failure;
         if (initiative is < -100 or > 100) return BadRequest("Initiative must be between -100 and 100.");
         try
@@ -564,6 +565,7 @@ public class CharacterModel : PageModel
     public async Task<IActionResult> OnPostUpdateEncounterInitiativeAsync(Guid id, int initiative)
     {
         var failure = ValidateOwnedCharacter(id, out _, out _);
+        if (failure is ForbidResult) return StatusCode(403);
         if (failure is not null) return failure;
         if (initiative is < -100 or > 100) return BadRequest("Initiative must be between -100 and 100.");
         try
@@ -582,6 +584,7 @@ public class CharacterModel : PageModel
     public async Task<IActionResult> OnPostSetHpPrivacyAsync(Guid id, bool hideHp)
     {
         var failure = ValidateOwnedCharacter(id, out _, out var profileId);
+        if (failure is ForbidResult) return StatusCode(403);
         if (failure is not null) return failure;
 
         _characterService.SetHpPrivacy(id, profileId, hideHp);
