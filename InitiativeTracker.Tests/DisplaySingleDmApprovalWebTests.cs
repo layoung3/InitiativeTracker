@@ -74,7 +74,7 @@ public sealed class DisplaySingleDmApprovalWebTests
 
         // A second browser with the same pairing cookie cannot redeem again.
         var replay = await impostor.Send("/display/pair?handler=Status");
-        Assert.DoesNotContain("\\"status\\":\\"approved\\"",
+        Assert.DoesNotContain("approved",
             await replay.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.Redirect, (await impostor.Send("/display")).StatusCode);
         host.DeleteOnDispose();
