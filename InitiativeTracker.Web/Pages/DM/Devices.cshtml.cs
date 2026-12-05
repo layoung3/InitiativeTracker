@@ -68,7 +68,7 @@ public class DevicesModel : PageModel
             _secureAccess.DisplayPairingReference(id) is not null;
         if (bound)
         {
-            var dm = await SecureAccess.Current(HttpContext);
+            var dm = await InitiativeTracker.Web.Infrastructure.SecureAccess.Current(HttpContext);
             if (dm is null || dm.Identity.Role != "DM") return StatusCode(403);
             try { _secureAccess.ApproveDisplayPairing(dm, id); }
             catch (SecureAccessDenied) { return StatusCode(403); }
