@@ -276,3 +276,56 @@ Remaining: qualify these changes, review broker authority and coordination,
 finish guarded installation/rollback and kiosk deployment, test a disposable Pi
 with no keyboard, and complete R2B/R2C portable HTTPS and player onboarding.
 The draft has not modified any installed Pi, live credentials or network.
+
+## Sixth increment — guarded offline component installation
+
+The credential-entry CI failure was a malformed test source file, repaired in
+commit 00997cea4cadffa1d6d9e4384f1fbfb2789aa0ef. No runtime security check was
+removed to repair the test.
+
+A separate `scripts/installation/recovery_component_upgrade.py` now exports
+an exact Git commit bundle with the fixed recovery component inventory and
+predecessor/candidate SHA-256 receipts. It reads committed bytes, not working-tree
+edits. Its reviewed manifest is an integrity receipt, not a digital signature;
+the operator must independently approve the source commit and manifest digest.
+The existing updater installer/backup path is unchanged.
+
+The new root-only offline file transaction refuses unrecognized installed files,
+unsafe paths/permissions, unexpected existing new targets, active relevant
+services, locked maintenance resources and pending transitions. It checks the
+0.1.7 release link and guarded application/updater configuration, preserves
+the legitimate service-group ownership of application configuration, and
+prepares a durable private backup of exact before/after component bytes
+before writing. It installs the four replacement network scripts, four
+new recovery runtime files and three generated policy/unit files. The native
+socket has a selected ordinary desktop UID, mode 0600, and the native broker
+has its own restricted service; these are proposed unit files, not live
+commissioning evidence. The application service account is not admitted.
+
+The file installer never starts/stops services, reloads systemd, installs
+packages, changes saved profiles, edits desktop autostart or executes the
+application. New files use atomic no-replace rename; existing root-controlled
+components use atomic replacement under maintenance guards. Rollback validates
+all receipts and installed content before restoring exact old/new mixtures.
+An administrator must keep services quiescent and must not concurrently edit
+files or run other network tools. Unexpected changes stop restoration for
+local review; a backup is retained. The transaction is not a live atomic
+multi-file system upgrade and does not promise recovery from every storage
+or power failure.
+
+Ten isolated Linux fixture tests passed locally, including Git-object export
+with a dirty worktree, backup/restore, simulated failed write, partial
+transaction recovery, changed config/content refusal, invalid manifest,
+pre-existing targets, pending transition/maintenance refusal, corrupted
+backup and UID-bound unit generation. The two locally tested source/test
+Git blob IDs match the published files. Root filesystem tests use only a
+temporary root and mocked service status; the container has no actual Pi,
+NetworkManager or compositor. CI on the exact new head is required.
+
+**Do not run the offline installer on production yet.** Separate component
+commissioning review must verify the Pi's actual predecessor hashes, installed
+dependencies, service sandbox compatibility (including actual profile loading),
+root-owned staging, exact unit and policy behavior, desktop account startup
+handoff and rollback. The helper intentionally leaves the existing desktop
+autostart, live units, app release and credentials untouched. No hardware
+acceptance has occurred. R2B/R2C remain pending.
