@@ -1,0 +1,96 @@
+"""No real NetworkManager, systemd, privileged paths, or Wi-Fi mutations."""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import socket
+import unittest
+from unittest.mock import Mock
+
+spec = importlib.util.spec_from_file_location('console', Path(__file__).resolve().parents[1] / 'physical_console_recovery.py')
+console = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(console)
+UID = '12345678-1234-1234-1234-123456789abc'
+
+
+class ConsoleTests(unittest.TestCase):
+    def runner(self, active='Fixture Wi-Fi', recovery='completed', returning='none', timer='active', confirmation='CONFIRMED'):
+        def execute(argv, timeout=15):
+            if argv == [console.CONTROL, 'status']:
+                return f'ACTIVE_PROFILE={active}\nJOURNAL_STATE={recovery}\nN64C_LIVE_ENABLED=true'
+            if argv == [console.RETURN, 'status']:
+                return f'ACTIVE_PROFILE={active}\nRETURN_JOURNAL_STATE={returning}\nRETURN_SWITCH_ENABLED=true'
+            if argv == [console.RETURN, 'list-saved']:
+                return 'SAVED_WIFI=' + json.dumps([{'uuid': UID, 'name': 'Fixture Wi-Fi'}])
+            if argv[:2] == ['/usr/bin/systemctl', 'is-active']:
+                return timer
+            if argv == [console.RETURN, 'confirm']:
+                return 'RETURN_ACTION=' + confirmation
+            if argv == [console.CONTROL, 'confirm']:
+                return 'EXECUTED_ACTION=CONFIRMED'
+            if argv in ([console.BRIDGE, 'begin-hotspot'], [console.BRIDGE, 'begin-return', UID]):
+                return 'REQUEST_ACCEPTED'
+            raise AssertionError(argv)
+        return Mock(side_effect=execute)
+
+    def test_parser_rejects_shell_unknown_fields_duplicate_fields_and_bad_uuid(self):
+        for raw in (b'{"action":"status","uuid":null,"cmd":"sh"}',
+                    b'{"action":"status","action":"begin-hotspot","uuid":null}',
+                    b'{"action":"begin-return","uuid":"--help"}',
+                    b'{"action":"provision-wifi","uuid":null}',
+                    b'{"action":"status","uuid":true}', b'x' * 1025):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                console.parse_request(raw)
+        self.assertEqual(console.parse_request(json.dumps({'action':'begin-return','uuid':UID}).encode()), ('begin-return', UID))
+
+    def test_status_and_saved_list_are_read_only(self):
+        runner = self.runner()
+        self.assertEqual(console.dispatch('status', None, runner)['active'], 'Fixture Wi-Fi')
+        self.assertEqual(console.dispatch('list-saved', None, runner)['profiles'][0]['uuid'], UID)
+        self.assertFalse(any(call.args[0][0] == console.BRIDGE for call in runner.call_args_list))
+
+    def test_begin_actions_use_fixed_bridge_commands(self):
+        runner = self.runner()
+        self.assertTrue(console.dispatch('begin-hotspot', None, runner)['requested'])
+        runner.assert_any_call([console.BRIDGE, 'begin-hotspot'])
+        runner = self.runner(active=console.HOTSPOT)
+        self.assertTrue(console.dispatch('begin-return', UID, runner)['requested'])
+        runner.assert_any_call([console.BRIDGE, 'begin-return', UID])
+
+    def test_pending_transition_missing_timer_or_unknown_uuid_refuses_switch(self):
+        for runner, action, uuid in ((self.runner(returning='pending'), 'begin-hotspot', None),
+                                     (self.runner(timer='inactive'), 'begin-hotspot', None),
+                                     (self.runner(active=console.HOTSPOT), 'begin-return', '00000000-0000-0000-0000-000000000001')):
+            with self.assertRaises(RuntimeError):
+                console.dispatch(action, uuid, runner)
+            self.assertFalse(any(call.args[0][0] == console.BRIDGE for call in runner.call_args_list))
+
+    def test_expired_return_rollback_is_not_reported_as_confirmation(self):
+        runner = self.runner(returning='pending', confirmation='ROLLED_BACK_TO_PRIVATE_HOTSPOT')
+        self.assertFalse(console.dispatch('confirm-return', None, runner)['ok'])
+        runner = self.runner(active=console.HOTSPOT, recovery='pending')
+        self.assertTrue(console.dispatch('confirm-hotspot', None, runner)['ok'])
+
+    def test_peer_and_framing_checks(self):
+        runner = self.runner()
+        left, right = socket.socketpair()
+        with left, right:
+            right.sendall(b'{"action":"status","uuid":null}\n')
+            with self.assertRaises(PermissionError):
+                console.handle(left, os.getuid() + 10000, runner)
+        runner.assert_not_called()
+        if os.getuid() >= 1000:
+            left, right = socket.socketpair()
+            with left, right:
+                right.sendall(b'{"action":"status","uuid":null}\nextra')
+                with self.assertRaises(ValueError):
+                    console.handle(left, os.getuid(), runner)
+            runner.assert_not_called()
+            left, right = socket.socketpair()
+            with left, right:
+                right.sendall(b'{"action":"status","uuid":null}\n')
+                self.assertTrue(console.handle(left, os.getuid(), runner)['ok'])
+
+
+if __name__ == '__main__':
+    unittest.main()

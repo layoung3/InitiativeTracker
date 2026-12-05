@@ -1,0 +1,102 @@
+# CP15-R2A — physical recovery foundation (draft)
+
+Baseline: master 43aea98541f65eb5ef987af9e4b7ef6f502f9e35; tracking issue #23.
+This is an incremental source-only checkpoint, not production commissioning.
+Keep the existing 0.1.7 hub, satellite, network profiles, certificates, browser
+profiles and data intact. Do not install a candidate archive on the live Pi.
+
+## Observed source boundaries
+
+- The existing Setup network readout has no mutation handlers; it cannot recover
+  connectivity when a remote DM browser is unavailable. Existing root controllers
+  already provide gated, independently timed hotspot entry and saved Wi-Fi return.
+- Legacy HTTP cannot provide canonical HTTPS physical authorization. The new
+  local controls are separately opted in and use actual trusted physical ingress,
+  exact Origin and normal Razor antiforgery. No role cookie, forwarding header,
+  or local HTTP fallback is sufficient. The root bridge is unchanged.
+- The shared layout previously omitted Hub Setup navigation for a local DM.
+  The corrected local navigation is available on pages using that layout.
+  This cannot fix Chromium's own error page or prove the reported 404's cause.
+- The current broker discards controller status output; the first local screen
+  shows the active connection and offers explicit confirmation. A command
+  response is not evidence that a remote client can connect. Expiry still belongs
+  to the independent timers, not to the browser. Pending-state detail, immediate
+  cancellation and safe saved-network-to-saved-network transitions require further
+  work. Existing provisioner writes must be reviewed against its sandbox and
+  credential validation before exposing a new local credential-entry surface.
+
+## First increment: app-served physical controls
+
+Tracker:PhysicalNetworkCommandsEnabled defaults to false and additionally
+requires Tracker:NetworkCommandsEnabled. Only separately approved commissioning
+may enable it. Local HTTP is still read-only; no secure or network privileges are
+added to a remote DM, player or display. Four fixed actions use existing broker
+handlers: begin-hotspot, confirm-hotspot, begin-return, confirm-return. Saved
+profile selection is validated by UUID in the page and again by the controllers.
+The page has explicit refresh and Home links; it never automatically switches.
+The existing remote DM network UI and satellite code are unchanged.
+
+This increment does not solve app/TLS/browser outages by itself. A candidate
+must not be enabled on the production appliance before independent recovery is
+available and the complete hardware acceptance passes.
+
+## Independent desktop recovery architecture (review required)
+
+Use a local native control surface independent of Chromium and Kestrel, with an
+always reachable Home/Recovery action above the kiosk, including while Chromium
+shows an error. Verify the actual Raspberry Pi OS Labwc/Wayland compositor
+surface and touchscreen/soft keyboard before selecting a GUI dependency. Do not
+rely on browser JavaScript, debugging ports, a remote web route, a keyboard
+shortcut, or the app's health endpoint as the only way to reach recovery.
+
+The existing optional supervisor is a useful process owner, but current direct
+launch is not supervised and the supervisor cannot detect all renderer failures.
+Keep the first updater-before-browser launch, then resume the same existing
+profile without rerunning the updater on recovery. No TLS/sandbox bypass,
+concurrent browsers on the profile or forced restart during a transient glitch.
+A native Home action must stop/reopen the owned browser and validate its local
+target; while unavailable show native status and retry. A sustained failure must
+not strand an operator behind an unavailable web page.
+
+For native network actions prefer a separate Unix socket with a root-owned
+selected-console-UID policy, kernel peer credential checks and a narrow action
+protocol, reusing existing root controllers/gates and recovery timers. The app
+service UID must not be admitted to that native authority. Review installation
+and rollback of that socket, units and any dependencies independently; no
+general sudo, shell, generic command parameters, or world-accessible control
+endpoint. Credential entry must remain local, never in argv/logs, and must not
+overwrite existing profiles. Do not confirm or cancel someone else's transition
+implicitly. Reconcile controller locks/journals and target/deadline state before
+extending commands; keep automatic rollback independent of all UI processes.
+Expose useful pending state and remaining time without exposing secrets.
+
+## Qualification
+
+Run the existing full .NET and Python suites and new physical route tests with
+real Linux HTTPS ingress (the test fixture alone is not kernel-provenance proof).
+Use actual published-app browser navigation and native ARM64 candidate evidence.
+Test approved and disabled paths, legacy HTTP, remote including spoofed
+headers, bad Origin, missing antiforgery, wrong UUID, controller refusal,
+pending/expired transitions, replay and interruption. Ensure no controller call
+on rejected requests. Review new network/desktop privileges before deployment.
+
+On a disposable/approved Pi: touchscreen-only Home from every page and native
+error surface; browser crash, failed route, app outage, TLS failure, boot/reboot;
+saved Wi-Fi and hotspot transitions including expiry, local confirmation,
+cancellation and failure; add Wi-Fi with soft keyboard; recover without any
+remote client or keyboard. Retain data, profiles and network credentials.
+R2B portable HTTPS and R2C invitation/onboarding are separate, still blocked on
+actual mobile and venue acceptance. No automatic DNS or universal external
+router compatibility is claimed here.
+
+## Release status
+
+Incomplete source increment, intentionally not ready to merge/deploy. No
+version bump or production update publication. No native broker or desktop
+permission change has been commissioned.
+
+## Native broker proof of concept
+
+`pi-network/physical_console_recovery.py` is a separate socket-activated candidate. It is intentionally not installed, invoked, or enabled by any production recipe. Its protocol admits only the explicit root-owned selected desktop UID, rejects the application service UID, and accepts bounded, fixed controller actions. Status and saved profile listing are read-only; confirmation distinguishes an expired return rollback from an actual confirmation. Six isolated Python tests passed under root and an ordinary Linux account, including actual local Unix socket peer credentials. Controller calls are mocked; no physical networking was exercised. The proof of concept does not yet supply the native touchscreen menu, socket/unit provisioning, full policy-path tests, cross-controller atomic transition locking, exact transition identity binding for confirmation/cancellation, or credential entry. These remain mandatory before enabling native authority. Do not install the proof of concept in its present form.
+
+Local environment: Python 3.13.5. .NET SDK absent and direct GitHub checkout unavailable due DNS/network restriction. C# tests are authored but not locally executed. Existing CI may qualify software independently; retain exact-head results and all hardware gates.

@@ -1,0 +1,186 @@
+#!/usr/bin/python3 -I
+"""Draft independent console broker; not part of the installed web socket."""
+import json
+import os
+import pwd
+import re
+import socket
+import stat
+import struct
+import subprocess
+import time
+from pathlib import Path
+
+POLICY = Path('/etc/initiativetracker/network/physical-console.json')
+ROOT = '/usr/local/libexec/initiativetracker/'
+CONTROL = ROOT + 'initiativetracker-network-control'
+RETURN = ROOT + 'initiativetracker-network-return'
+BRIDGE = ROOT + 'initiativetracker-web-network-bridge'
+HOTSPOT = 'InitiativeTracker-Recovery'
+UUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z')
+RECOVERY_FINAL = ('none', 'recovered', 'completed')
+RETURN_FINAL = ('none', 'confirmed', 'rolled_back')
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate field')
+        result[key] = value
+    return result
+
+
+def decode(raw):
+    return json.loads(raw, object_pairs_hook=unique_fields)
+
+
+def read_policy(path=POLICY):
+    for parent in path.parents:
+        info = parent.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise PermissionError('unsafe policy ancestry')
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1:
+            raise PermissionError('unsafe policy file')
+        raw = stream.read(513)
+    if len(raw) > 512:
+        raise ValueError('oversized policy')
+    policy = decode(raw)
+    if not isinstance(policy, dict) or set(policy) != {'enabled', 'uid'} or policy['enabled'] is not True:
+        raise PermissionError('console recovery disabled')
+    uid = policy['uid']
+    if type(uid) is not int or uid < 1000 or uid == pwd.getpwnam('initiativetracker').pw_uid:
+        raise PermissionError('invalid console identity')
+    pwd.getpwuid(uid)
+    return uid
+
+
+def parse_request(raw):
+    if len(raw) > 1024:
+        raise ValueError('oversized request')
+    request = decode(raw)
+    if not isinstance(request, dict) or set(request) != {'action', 'uuid'}:
+        raise ValueError('unexpected request fields')
+    action, value = request['action'], request['uuid']
+    if action == 'begin-return' and isinstance(value, str) and UUID.fullmatch(value):
+        return action, value.lower()
+    if action in ('status', 'list-saved', 'begin-hotspot', 'confirm-hotspot', 'confirm-return') and value is None:
+        return action, None
+    raise ValueError('unsupported console request')
+
+
+def run(argv, timeout=15):
+    completed = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+                               env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C'})
+    if completed.returncode or len(completed.stdout) > 32768:
+        raise RuntimeError('controller unavailable or refused operation')
+    return completed.stdout.strip()
+
+
+def fields(output):
+    return unique_fields(line.split('=', 1) for line in output.splitlines() if '=' in line)
+
+
+def status(runner=run):
+    recovery = fields(runner([CONTROL, 'status']))
+    returning = fields(runner([RETURN, 'status']))
+    active = recovery['ACTIVE_PROFILE']
+    rstate, sstate = recovery['JOURNAL_STATE'], returning['RETURN_JOURNAL_STATE']
+    if active != returning['ACTIVE_PROFILE'] or len(active) > 256 or any(ord(c) < 32 for c in active):
+        raise ValueError('connection state changed; refresh')
+    if rstate not in (*RECOVERY_FINAL, 'pending', 'target_validated', 'restore_previous', 'activate_recovery') or sstate not in (*RETURN_FINAL, 'pending', 'failed'):
+        raise ValueError('unknown controller state')
+    return {'active': active, 'hotspotState': rstate, 'returnState': sstate,
+            'hotspotEnabled': recovery['N64C_LIVE_ENABLED'] == 'true',
+            'returnEnabled': returning['RETURN_SWITCH_ENABLED'] == 'true'}
+
+
+def saved(runner=run):
+    data = decode(fields(runner([RETURN, 'list-saved']))['SAVED_WIFI'])
+    if not isinstance(data, list) or len(data) > 64:
+        raise ValueError('invalid saved profiles')
+    result = []
+    for item in data:
+        if not isinstance(item, dict) or set(item) != {'uuid', 'name'}:
+            raise ValueError('invalid saved profile')
+        uid, name = item['uuid'], item['name']
+        if not isinstance(uid, str) or not UUID.fullmatch(uid) or not isinstance(name, str) or not name or len(name) > 256 or any(ord(c) < 32 for c in name):
+            raise ValueError('invalid saved profile')
+        result.append({'uuid': uid.lower(), 'name': name})
+    return result
+
+
+def dispatch(action, uuid, runner=run):
+    if action == 'status':
+        return {'ok': True, **status(runner)}
+    if action == 'list-saved':
+        return {'ok': True, 'profiles': saved(runner)}
+    state = status(runner)
+    if action.startswith('begin-'):
+        if state['hotspotState'] not in RECOVERY_FINAL or state['returnState'] not in RETURN_FINAL:
+            raise RuntimeError('existing transition requires recovery')
+        for name in ('network-recovery', 'network-return'):
+            if runner(['/usr/bin/systemctl', 'is-active', 'initiativetracker-' + name + '.timer']) != 'active':
+                raise RuntimeError('recovery timer unavailable')
+        if action == 'begin-hotspot' and state['hotspotEnabled'] and state['active'] not in ('', '--', HOTSPOT):
+            runner([BRIDGE, action])
+        elif action == 'begin-return' and state['returnEnabled'] and state['active'] == HOTSPOT and any(p['uuid'] == uuid for p in saved(runner)):
+            runner([BRIDGE, action, uuid])
+        else:
+            raise RuntimeError('ineligible transition')
+        return {'ok': True, 'requested': True}
+    if action == 'confirm-hotspot' and state['hotspotEnabled'] and state['hotspotState'] == 'pending' and state['active'] == HOTSPOT:
+        result = fields(runner([CONTROL, 'confirm']))
+        return {'ok': result.get('EXECUTED_ACTION') == 'CONFIRMED'}
+    if action == 'confirm-return' and state['returnEnabled'] and state['returnState'] == 'pending' and state['active'] not in ('', '--', HOTSPOT):
+        result = fields(runner([RETURN, 'confirm'], timeout=50))
+        return {'ok': result.get('RETURN_ACTION') == 'CONFIRMED'}
+    raise RuntimeError('ineligible confirmation')
+
+
+def handle(conn, approved_uid, runner=run):
+    deadline = time.monotonic() + 3
+    _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
+    if uid != approved_uid or uid < 1000:
+        raise PermissionError('unauthorized local peer')
+    data = bytearray()
+    while b'\n' not in data:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('request deadline exceeded')
+        conn.settimeout(remaining)
+        chunk = conn.recv(128)
+        if not chunk:
+            raise ValueError('incomplete request')
+        data.extend(chunk)
+        if len(data) > 1025:
+            raise ValueError('oversized request')
+    if data.index(b'\n') != len(data) - 1:
+        raise ValueError('extra request data')
+    action, uuid = parse_request(data[:-1])
+    return dispatch(action, uuid, runner)
+
+
+def main():
+    if os.geteuid() != 0 or os.environ.get('LISTEN_FDS') != '1' or os.environ.get('LISTEN_PID') != str(os.getpid()):
+        raise SystemExit('root socket activation required')
+    approved_uid = read_policy()
+    with socket.socket(fileno=3) as server:
+        server.settimeout(50)
+        conn, _ = server.accept()
+        with conn:
+            try:
+                reply = handle(conn, approved_uid)
+            except (OSError, ValueError, RuntimeError, KeyError, subprocess.TimeoutExpired):
+                reply = {'ok': False}
+            conn.settimeout(3)
+            try:
+                conn.sendall((json.dumps(reply) + '\n').encode('utf-8'))
+            except OSError:
+                pass
+
+
+if __name__ == '__main__':
+    main()

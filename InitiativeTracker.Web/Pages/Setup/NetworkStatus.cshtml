@@ -1,13 +1,13 @@
 @page "/setup/network-status"
 @model InitiativeTracker.Web.Pages.Setup.NetworkStatusModel
 @{
-    ViewData["Title"] = "Physical Hub Network Status";
+    ViewData["Title"] = "Physical Hub Network";
 }
-<div class="container py-4" style="max-width:760px">
-    <header class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-4">
+<div class="container py-3" style="max-width:760px">
+    <header class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
-            <h1 class="h3 mb-1">Hub network status</h1>
-            <p class="text-body-secondary mb-0">Read-only information on the physical hub.</p>
+            <h1 class="h3 mb-1">Hub network</h1>
+            <p class="text-body-secondary mb-0">@(Model.CommandsEnabled ? "Manage the connection from the physical hub." : "Read-only information on the physical hub.")</p>
         </div>
         <a href="/setup" class="btn btn-lg btn-primary" style="min-height:48px">Back to Hub Setup</a>
     </header>
@@ -21,11 +21,53 @@
         </dl>
         @if (Model.Status.Message is not null)
         {
-            <p class="alert alert-info mb-0" role="status">@Model.Status.Message</p>
+            <p class="alert alert-info mt-3 mb-0" role="status">@Model.Status.Message</p>
         }
     </div></section>
-    <p class="small text-body-secondary">No network configuration changes are available here.
-        This page never initiates a Wi-Fi scan or changes the active connection.
-        Remote DM network administration remains separately authenticated.</p>
-    <a href="/setup/network-status" class="btn btn-lg btn-outline-primary" style="min-height:48px">Refresh status</a>
+    @if (Model.CommandResult is not null)
+    {
+        <p class="alert @(Model.CommandSucceeded ? "alert-info" : "alert-warning")" role="status">@Model.CommandResult</p>
+    }
+    <div class="d-flex flex-wrap gap-2 mb-3">
+        <a href="/setup/network-status" class="btn btn-lg btn-outline-primary" style="min-height:48px">Refresh status</a>
+    </div>
+    @if (Model.CommandsEnabled)
+    {
+        <section class="card mb-3"><div class="card-body">
+            <h2 class="h5">Switch networks</h2>
+            <p>Switching networks can temporarily disconnect player and display devices. Confirm only after checking the intended connection. Unconfirmed switches are handled by the existing recovery timers.</p>
+            @if (Model.IsHotspot)
+            {
+                <form method="post" asp-page-handler="BeginReturn" class="mb-3">
+                    <label for="savedUuid" class="form-label">Saved Wi-Fi network</label>
+                    <select id="savedUuid" name="savedUuid" class="form-select form-select-lg mb-2" required>
+                        <option value="">Choose a saved network</option>
+                        @foreach (var network in Model.Status.SavedNetworks)
+                        {
+                            <option value="@network.Uuid">@network.Name</option>
+                        }
+                    </select>
+                    <button class="btn btn-lg btn-primary" type="submit" style="min-height:48px" disabled="@(Model.Status.SavedNetworks.Count == 0)">Connect to saved Wi-Fi</button>
+                </form>
+                <form method="post" asp-page-handler="ConfirmHotspot">
+                    <button class="btn btn-lg btn-outline-success" type="submit" style="min-height:48px" disabled="@(!Model.Status.IsConnected)">Confirm private hotspot</button>
+                </form>
+            }
+            else
+            {
+                <form method="post" asp-page-handler="BeginHotspot" class="mb-3">
+                    <button class="btn btn-lg btn-primary" type="submit" style="min-height:48px" disabled="@(!Model.Status.IsConnected)">Switch to private hotspot</button>
+                </form>
+                <form method="post" asp-page-handler="ConfirmReturn">
+                    <button class="btn btn-lg btn-outline-success" type="submit" style="min-height:48px" disabled="@(!Model.Status.IsConnected)">Confirm saved Wi-Fi</button>
+                </form>
+            }
+            <p class="small text-body-secondary mt-3 mb-0">Refresh to check the active connection. A controller confirmation does not prove that remote phones can reach the game.</p>
+        </div></section>
+    }
+    else
+    {
+        <p class="small text-body-secondary">Network controls require the trusted HTTPS physical screen and explicitly enabled physical network management. This read-only page never initiates a scan or changes the active connection.</p>
+    }
+    <a href="/setup" class="btn btn-outline-secondary" style="min-height:48px">Back to Hub Setup</a>
 </div>

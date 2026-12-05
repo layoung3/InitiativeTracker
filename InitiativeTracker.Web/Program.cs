@@ -83,6 +83,7 @@ builder.Services.AddSingleton<HubIdentityService>();
 builder.Services.AddSingleton<TrackerUrlService>();
 builder.Services.AddSingleton<NetworkStatusService>();
 builder.Services.AddSingleton<NetworkCommandBridge>();
+builder.Services.AddSingleton<IPhysicalHubNetworkRecovery, PhysicalHubNetworkRecovery>();
 builder.Services.AddSingleton<CharacterService>();
 builder.Services.AddSingleton<BrandingService>();
 builder.Services.AddSingleton<ImageNormalizer>();
