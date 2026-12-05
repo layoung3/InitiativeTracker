@@ -99,7 +99,10 @@ public sealed class DisplaySingleDmApprovalWebTests
         var result = await display.Send("/display/pair?handler=Status");
         Assert.Equal(HttpStatusCode.OK, result.StatusCode);
         Assert.Contains("/secure-access/wait", await result.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.Redirect, (await display.Send("/display")).StatusCode);
+        // Legacy paired-display public page remains compatible, but no
+        // private media/secure grant may be accessed without hub approval.
+        Assert.Equal(HttpStatusCode.Forbidden, (await display.Send("/media/fixture")).StatusCode);
+        Assert.DoesNotContain(host.Access.Grants(), g => g.Identity.Role == "Display");
         host.DeleteOnDispose();
     }
 }
