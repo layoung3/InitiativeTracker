@@ -26,7 +26,6 @@ public class PairModel : PageModel
     private readonly SecureAccessService _access;
 
     public string? PairingReference { get; private set; }
-    public bool RememberRequested { get; private set; }
 
     public PairModel(DeviceRegistryService deviceRegistry, GameSessionService gameSession,
         ITrustedBrowserOrigin secureOrigin, SecureAccessService access)
@@ -62,8 +61,6 @@ public class PairModel : PageModel
                 {
                     _access.BindDisplayPairing(PairingRequest.Id, browser, _secureOrigin.Origin);
                     PairingReference = _access.DisplayPairingReference(PairingRequest.Id);
-                    RememberRequested = _access.DisplayPairingRemembered(
-                        PairingRequest.Id, browser, _secureOrigin.Origin);
                 }
                 catch (SecureAccessDenied)
                 {
@@ -133,7 +130,7 @@ public class PairModel : PageModel
 
             if (trusted && browser is not null)
             {
-                (SecureGrant Grant, bool RememberRequested)? approved;
+                SecureGrant? approved;
                 try
                 {
                     approved = _access.FinishApprovedDisplayPairing(
@@ -143,12 +140,8 @@ public class PairModel : PageModel
                 catch (SecureAccessUnavailable) { return StatusCode(503); }
                 if (approved is { } result)
                 {
-                    await Infrastructure.SecureAccess.SignIn(HttpContext, result.Grant);
-                    if (result.RememberRequested)
-                    {
-                        _access.Remember(result.Grant, "Display browser");
-                        Infrastructure.SecureAccess.ExtendRememberedBrowserCookie(HttpContext);
-                    }
+                    await Infrastructure.SecureAccess.SignIn(HttpContext, result);
+                    Infrastructure.SecureAccess.ExtendRememberedBrowserCookie(HttpContext);
                     _deviceRegistry.MarkPairingClaimed(request.Id);
                     Response.Cookies.Delete(PairingCookie);
                     return new JsonResult(new { status = "approved", redirect = "/display" });
@@ -184,25 +177,6 @@ public class PairModel : PageModel
         {
             status = "pending"
         });
-    }
-
-    public IActionResult OnPostRememberPreference(bool remember = false)
-    {
-        if (!_secureOrigin.TrustedRequest(HttpContext)) return StatusCode(426);
-        if (Request.Headers.Origin.ToString() != _secureOrigin.Origin) return StatusCode(403);
-        if (!TryGetRequestId(out var id) ||
-            Infrastructure.SecureAccess.Browser(HttpContext) is not { } browser)
-            return StatusCode(403);
-        var pairing = _deviceRegistry.GetPairingRequest(id);
-        if (pairing is null || pairing.Status != "Pending" || pairing.ExpiresAtUtc <= DateTime.UtcNow)
-            return StatusCode(403);
-        try
-        {
-            _access.SetDisplayPairingRemember(id, browser, _secureOrigin.Origin, remember);
-            return RedirectToPage();
-        }
-        catch (SecureAccessDenied) { return StatusCode(403); }
-        catch (SecureAccessUnavailable) { return StatusCode(503); }
     }
 
     public IActionResult OnPostRestart()

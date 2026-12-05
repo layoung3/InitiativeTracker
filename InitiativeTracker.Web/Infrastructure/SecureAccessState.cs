@@ -189,7 +189,7 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
     // and carry only the hash of the already-issued host-only secure browser cookie.
     // There is no persistent authorization until the exact display redeems it.
     private sealed record PairedDisplayIntent(Guid Id, string Browser, string Origin, Guid Session,
-        DateTimeOffset Expires, bool RememberRequested = false, Guid? Approver = null, int ApproverGeneration = 0, bool Consumed = false);
+        DateTimeOffset Expires, Guid? Approver = null, int ApproverGeneration = 0, bool Consumed = false);
     private readonly Dictionary<Guid, PairedDisplayIntent> displayPairings = [];
     private readonly Dictionary<string, (DateTimeOffset Start, int Count)> rates = [];
     private bool failed;
@@ -301,7 +301,7 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
                 if (existing.Browser != browser || existing.Origin != origin ||
                     existing.Session != session.CurrentSession.SessionId)
                     throw new SecureAccessDenied();
-                return; // Never extend its lifetime or reset explicit opt-in.
+                return; // Never extend its lifetime.
             }
             if (displayPairings.Count >= 32) throw new SecureAccessDenied();
             displayPairings.Add(id, new PairedDisplayIntent(id, browser, origin,
@@ -330,27 +330,6 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
         }
     }
 
-    public bool DisplayPairingRemembered(Guid id, string browser, string origin)
-    {
-        lock (gate)
-        {
-            Cleanup();
-            return displayPairings.TryGetValue(id, out var record) && record.Browser == browser &&
-                record.Origin == origin && record.RememberRequested;
-        }
-    }
-
-    public void SetDisplayPairingRemember(Guid id, string browser, string origin, bool remember)
-    {
-        lock (gate)
-        {
-            Cleanup();
-            if (!displayPairings.TryGetValue(id, out var record) || record.Browser != browser ||
-                record.Origin != origin || record.Approver is not null) throw new SecureAccessDenied();
-            displayPairings[id] = record with { RememberRequested = remember };
-        }
-    }
-
     // A current, revocable secure DM grant authorizes a *specific already-bound*
     // pairing. The old pairing code alone never carries this authorization.
     public void ApproveDisplayPairing(SecureGrant dm, Guid id)
@@ -375,7 +354,7 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
     // approved with its matching registered display ID. A lost/revoked DM grant,
     // different browser, expired intent, or changed display trust fails closed.
     // The caller may then use the existing separate physical-hub approval flow.
-    public (SecureGrant Grant, bool RememberRequested)? FinishApprovedDisplayPairing(
+    public SecureGrant? FinishApprovedDisplayPairing(
         Guid id, string browser, string origin, Guid deviceId)
     {
         lock (gate)
@@ -407,8 +386,11 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
             var request = new SecureEnrollment(Guid.NewGuid(), browser[..32], "enroll-display",
                 identity, browser, origin, Now.AddMinutes(5), "");
             var grant = Issue(state, request);
+            // The secure DM's explicit pairing approval also authorizes this
+            // exact display browser for 30 days. Persist both in one write.
+            AddRemembered(state, grant, "Display browser");
             Save(state);
-            return (grant, record.RememberRequested);
+            return grant;
         }
     }
 
@@ -554,14 +536,21 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
             if (label.Length is < 1 or > 48 || label.Any(char.IsControl))
                 throw new SecureAccessDenied();
             var state = Read() ?? throw new SecureAccessUnavailable();
-            state.RememberedBrowsers.RemoveAll(b => b.Revoked || b.Expires <= Now || b.Browser == actor.Browser);
-            if (state.RememberedBrowsers.Count >= 64) throw new SecureAccessDenied();
-            var trust = new SecureRememberedBrowser(Guid.NewGuid(), actor.Identity, actor.Browser, actor.Origin,
-                state.Epoch, 1, Now.AddDays(30), label);
-            state.RememberedBrowsers.Add(trust);
+            var trust = AddRemembered(state, actor, label);
             Save(state);
             return trust;
         }
+    }
+
+    // Caller holds gate and has validated the freshly issued or active grant.
+    private SecureRememberedBrowser AddRemembered(SecureGrantState state, SecureGrant actor, string label)
+    {
+        state.RememberedBrowsers.RemoveAll(b => b.Revoked || b.Expires <= Now || b.Browser == actor.Browser);
+        if (state.RememberedBrowsers.Count >= 64) throw new SecureAccessDenied();
+        var trust = new SecureRememberedBrowser(Guid.NewGuid(), actor.Identity, actor.Browser, actor.Origin,
+            state.Epoch, 1, Now.AddDays(30), label);
+        state.RememberedBrowsers.Add(trust);
+        return trust;
     }
 
     // A remembered browser may restore only its original immutable role,

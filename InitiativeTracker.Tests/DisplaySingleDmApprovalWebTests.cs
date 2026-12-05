@@ -16,7 +16,7 @@ public sealed class DisplaySingleDmApprovalWebTests
             .Append(new("__RequestVerificationToken", token))));
 
     [LinuxFact("Requires trusted Linux HTTPS browser grants.")]
-    public async Task OneSecureDmPairingApprovalAuthorizesOnlyBoundDisplayBrowserWithOptIn()
+    public async Task OneSecureDmPairingApprovalAutomaticallyRemembersOnlyBoundDisplayBrowser()
     {
         using var host = new Host();
         using var dm = host.Client();
@@ -26,17 +26,14 @@ public sealed class DisplaySingleDmApprovalWebTests
         var page = await display.Send("/display/pair");
         Assert.Equal(HttpStatusCode.OK, page.StatusCode);
         var html = await page.Content.ReadAsStringAsync();
-        Assert.Contains("Remember this browser for 30 days", html);
+        Assert.Contains("automatically remembers this browser for 30 days", html);
+        Assert.DoesNotContain("RememberPreference", html);
+        Assert.DoesNotContain("Save browser preference", html);
         Assert.Contains("Browser reference", html);
         Guid requestId;
         using (var db = host.Factory.CreateDbContext())
             requestId = db.DevicePairingRequests.Single().Id;
         Assert.NotNull(host.Access.DisplayPairingReference(requestId));
-
-        var checkboxToken = await display.Token("/display/pair");
-        Assert.Equal(HttpStatusCode.Redirect,
-            (await Post(display, "/display/pair?handler=RememberPreference", checkboxToken,
-                ("remember", "true"))).StatusCode);
 
         // No grant until the DM acts, even with the request cookie.
         Assert.Equal(HttpStatusCode.Redirect, (await display.Send("/display")).StatusCode);
@@ -76,7 +73,12 @@ public sealed class DisplaySingleDmApprovalWebTests
         var displayGrants = host.Access.Grants().Where(g => g.Identity.Role == "Display").ToArray();
         var grant = Assert.Single(displayGrants);
         Assert.Equal(display.Browser, grant.Browser);
-        Assert.Single(host.Access.Remembered(grant));
+        var trust = Assert.Single(host.Access.Remembered(grant));
+        Assert.Equal(grant.Identity, trust.Identity);
+        Assert.Equal(display.Browser, trust.Browser);
+        Assert.Equal(Origin, trust.Origin);
+        Assert.Equal(host.Clock.GetUtcNow().AddDays(30), trust.Expires);
+        Assert.Empty(host.Access.Remembered(dm.Host.Access.Grants().Single(g => g.Identity.Role == "DM")).Where(b => b.Identity.Role == "DM"));
         Assert.DoesNotContain(host.Access.PhysicalRequests(), x => x.Purpose == "enroll-display");
 
         // The consumed binding remains until expiry: a concurrent poll cannot
