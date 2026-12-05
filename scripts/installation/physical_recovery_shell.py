@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import queue
+import signal
 import socket
 import stat
 import struct
@@ -166,14 +167,14 @@ def start_child(argv):
     return subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def run_panel(settings, home, native_controls=False):
+def run_panel(settings, home, native_controls=False, on_started=lambda: None):
     # Optional, separately reviewed Debian desktop dependency; no install here.
     import gi
     gi.require_version('Gtk', '3.0')
     gi.require_version('GtkLayerShell', '0.1')
     from gi.repository import Gtk, GtkLayerShell, GLib
 
-    if not GtkLayerShell.is_supported():
+    if not Gtk.init_check(None)[0] or not GtkLayerShell.is_supported():
         raise RuntimeError('Wayland layer-shell is required; preserve the existing launcher.')
     kiosk = load_kiosk()
     def probe():
@@ -281,7 +282,15 @@ def run_panel(settings, home, native_controls=False):
             session.close()
     thread = threading.Thread(target=worker, name='physical-recovery', daemon=False)
     window.connect('delete-event', lambda *_: True)
+    def quit_panel():
+        Gtk.main_quit()
+        return True
+    signal_sources = [GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signum, quit_panel)
+                      for signum in (signal.SIGTERM, signal.SIGINT)]
     window.show_all()
+    # Once marked, no startup wrapper may launch a second updater/browser,
+    # even if a later initialization step or the native event loop fails.
+    on_started()
     thread.start()
     try:
         Gtk.main()
@@ -289,6 +298,9 @@ def run_panel(settings, home, native_controls=False):
         finished.set()
         enqueue('exit')
         thread.join()
+        for source in signal_sources:
+            GLib.source_remove(source)
+        window.destroy()
 
 
 def main():

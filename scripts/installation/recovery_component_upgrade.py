@@ -37,7 +37,8 @@ FILES = {
 FILES.update({
     'physical_console_recovery.py': ('pi-network/physical_console_recovery.py', LIB + 'physical_console_recovery.py', False, 0o755),
     **{name: ('scripts/installation/' + name, LIB + name, False, 0o755)
-       for name in ('kiosk.py', 'physical_recovery_shell.py', 'physical_network_menu.py')},
+       for name in ('kiosk.py', 'physical_recovery_shell.py', 'physical_network_menu.py',
+                    'recovery_desktop_handoff.py')},
 })
 UNITS = ('initiativetracker.service', 'lightdm.service') + tuple(
     'initiativetracker-' + name for name in (

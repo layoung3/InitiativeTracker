@@ -329,3 +329,85 @@ root-owned staging, exact unit and policy behavior, desktop account startup
 handoff and rollback. The helper intentionally leaves the existing desktop
 autostart, live units, app release and credentials untouched. No hardware
 acceptance has occurred. R2B/R2C remain pending.
+
+## Seventh increment — guarded desktop startup handoff
+
+All six CI workflows passed on the preceding exact installer commit
+572bbd1bfa0dc63e5065cd45a44374068250c16a, including the responsive satellite
+suite that failed its compact-header assertion on the earlier revision.
+The intermittent assertion has not been explained; no satellite requirement
+was removed or relaxed.
+
+The recovery bundle now includes `recovery_desktop_handoff.py` as the fifth
+new runtime file. A separate ordinary-desktop-user transaction verifies the
+reviewed manifest digest, root-owned runtime bytes, the known original 0.1.7
+launcher and existing pinned hub configuration. It recognizes exactly one
+standalone direct or supervised launcher command in the Labwc startup file,
+parses the before/after shell syntax without executing it, and replaces only
+that command. It keeps a separate private durable before/after receipt and
+restores only recognized file content. The original launcher, configuration,
+browser profile and unrelated startup lines are retained. No installer
+runs as root against the desktop home. The handoff refuses active LightDM,
+an existing kiosk/updater process, busy shared kiosk lock, or unexpected
+file ownership/content. Its process check and lock coordinate known kiosk
+actors; a concurrent operator must not manually start an old launcher.
+
+The new startup entry acquires that same lock and launches the native panel
+as the ordinary desktop user. Missing native runtime or an initialization
+failure before the panel claims the lifecycle may fall back once to the
+original direct launcher while retaining the lock. After native startup
+ownership is claimed, no second updater or browser is launched by the
+fallback path. The shell now explicitly checks GTK initialization and
+layer-shell support, and handles desktop termination through its event loop.
+The fallback is deliberately limited to pre-start failures, not arbitrary
+post-start crashes, forced termination, or corruption of the retained launcher
+or configuration. Those cases require separate acceptance and recovery
+validation. A fallback launch does not confer native recovery authority.
+
+Thirty isolated tests passed locally: 13 handoff/startup selection fixtures
+(including real apply/rollback as an ordinary Linux UID against a disposable
+home), 10 component transaction tests, and 7 browser lifecycle tests.
+The four new/changed source and test blob IDs match the locally tested files.
+No real display server, production service, NetworkManager or Pi was used.
+
+### Maintenance and physical acceptance sequence (not execution authority)
+
+Before any maintenance, independently verify exact-head CI, source scope,
+current hub release and all installed predecessor hashes; identify the actual
+desktop UID, available GTK/layer-shell dependencies, running service states,
+saved-network state and absence of pending transitions. Preserve verified
+application and OS-component backups. Do not proceed if hardware access or
+rollback cannot be assured. Stage a reviewed exact-commit bundle in a
+root-controlled directory and an ordinary-user copy of its nonsecret manifest.
+Verify the manifest digest on both copies. Review the native broker sandbox,
+socket peer credentials and access from the intended desktop UID, including
+negative tests from the app account and remote clients. Qualify actual
+NetworkManager profile creation and receipt behavior. Obtain separate
+approval for maintenance and any dependency installation.
+
+With the desktop and relevant services quiescent, use the offline root file
+transaction only, record its receipt, and inspect all installed files and
+generated units. A separately approved activation step must reload systemd,
+restore the prior application/network services, validate their status, and
+start only the reviewed native socket. Keep the original desktop stopped
+until the ordinary-user handoff has been inspected, approved and applied.
+Record its separate receipt, then start the desktop and qualify the actual
+native panel, original-launcher fallback, profile preservation and local
+network operations. The app version remains 0.1.7 during this component
+acceptance; the draft web opt-in is not required to test native recovery.
+
+If rollback is necessary, quiesce the desktop and recover pending transitions
+first. Restore the exact original desktop autostart using its receipt
+**before** removing the root-owned handoff/runtime files. Then quiesce
+relevant services, stop/disable the new socket as appropriate, restore the
+root component receipt, reload systemd and restore the recorded prior
+service state. Verify original health, UI, network and data. Never remove
+the handoff runtime while autostart still references it. Do not overwrite
+unknown installed state or restore an unrelated updater backup. Actual
+service sequencing, package compatibility and failure recovery still need
+hardware-specific review; this is a staged design, not an approved live
+command script.
+
+No production changes, merge, deployment or version bump. R2A remains
+draft pending physical acceptance and review. R2B/R2C remain mandatory
+before the final portable release.
