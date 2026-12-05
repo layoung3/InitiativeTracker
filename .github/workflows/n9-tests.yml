@@ -66,6 +66,12 @@ jobs:
           $manifest = Get-ChildItem /tmp/n9-release -Recurse -Filter '*.manifest.json' | Select-Object -First 1
           if (!$manifest) { throw 'No release manifest produced' }
           ./scripts/Test-InitiativeTrackerRelease.ps1 -ManifestPath $manifest.FullName
+          $metadata = Get-Content $manifest.FullName -Raw | ConvertFrom-Json
+          if ($metadata.version -ne '0.1.7' -or !$metadata.requiresDatabaseBackup) { throw 'Incorrect candidate version or backup flag' }
+          ./scripts/Stage-InitiativeTrackerRelease.ps1 -ManifestPath $manifest.FullName -StagingRoot /tmp/cp15-r1-stage
+          $staged = '/tmp/cp15-r1-stage/0.1.7-linux-arm64'
+          if ((Get-FileHash "$staged/release-manifest.json").Hash -ne (Get-FileHash $manifest.FullName).Hash) { throw 'Staged manifest differs' }
+          if ((Get-FileHash "$staged/$($metadata.package.fileName)").Hash.ToLowerInvariant() -ne $metadata.package.sha256) { throw 'Staged archive differs' }
       - name: Responsive integrated Razor responses
         env:
           NODE_PATH: /tmp/n9-ui/node_modules
@@ -83,14 +89,17 @@ jobs:
           dotnet publish InitiativeTracker.Web -c Release -o "$RUNNER_TEMP/n9-integrated-publish"
           python3 scripts/tests/n9-published-https.py --fixture . --publish "$RUNNER_TEMP/n9-integrated-publish"
       - name: Bind candidate package receipt to source
-        run: git rev-parse HEAD > /tmp/n9-release/source-commit.txt
+        run: |
+          git rev-parse HEAD > /tmp/n9-release/source-commit.txt
+          (cd /tmp/n9-release && sha256sum InitiativeTracker-0.1.7-linux-arm64/* > candidate-sha256.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: n9-0.1.6-linux-arm64-candidate
+          name: cp15-r1-0.1.7-linux-arm64-candidate
           path: |
             /tmp/n9-release/**/*.tar.gz
             /tmp/n9-release/**/*.manifest.json
             /tmp/n9-release/source-commit.txt
+            /tmp/n9-release/candidate-sha256.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

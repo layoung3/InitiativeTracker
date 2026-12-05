@@ -112,6 +112,28 @@ class ComponentTests(unittest.TestCase):
             self.assertEqual(self.manager.read(self.manager.path(path)), original[name])
         self.assertEqual(self.preserved(), before)
 
+    def test_exact_shipped_n9_launcher_transition_and_rollback(self):
+        # The previous approved launcher is retained as a test fixture, not a
+        # production installer or relaxed manifest entry.
+        target = self.manager.path(self.manager.targets[upgrade.NAMES[2]])
+        target.write_bytes((ROOT / 'scripts/installation/tests/fixtures/n9-launcher-0.1.6.txt').read_bytes())
+        self.assertEqual(upgrade.sha(target.read_bytes()), upgrade.N9_LAUNCHER_TRANSITION[0])
+        for name in upgrade.NAMES[:2]:
+            self.manager.path(self.manager.targets[name]).write_bytes((self.bundle / 'runtime' / name).read_bytes())
+        originals = {name: self.manager.read(self.manager.path(path)) for name, path in self.manager.targets.items()}
+        before = self.preserved()
+        self.manager.inspect()
+        directory = self.manager.apply()
+        self.assertEqual(upgrade.sha(target.read_bytes()), upgrade.N9_LAUNCHER_TRANSITION[1])
+        self.assertEqual(self.preserved(), before)
+        self.manager.rollback(directory)
+        self.assertEqual({name: self.manager.read(self.manager.path(path)) for name, path in self.manager.targets.items()}, originals)
+        self.assertEqual(self.preserved(), before)
+        # The exact old launcher hash does not authorize some future successor.
+        with patch.object(upgrade, 'N9_LAUNCHER_TRANSITION', (upgrade.N9_LAUNCHER_TRANSITION[0], '0' * 64)):
+            with self.assertRaisesRegex(upgrade.UpgradeError, 'hash is unrecognized'):
+                self.manager.inspect()
+
     def test_unrecognized_target_or_candidate_hash_refuses_before_backup(self):
         target = self.manager.path(self.manager.targets[upgrade.NAMES[2]])
         os.setxattr(target, 'user.it-disposable-fixture', b'preserve-metadata')

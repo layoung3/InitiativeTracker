@@ -61,6 +61,27 @@ class N9StartupTests(unittest.TestCase):
             opener.open.side_effect = OSError('certificate chain rejected')
             self.assertEqual(kiosk.hub_target(settings), 'http://127.0.0.1:5000/setup')
 
+    def test_existing_hub_pin_rejects_wrong_identity_and_redirect(self):
+        settings = {'hub_https_origin': 'https://hub.owner-domain.org',
+                    'hub_id': '12345678-1234-1234-1234-123456789abc'}
+        response = Mock()
+        response.__enter__ = Mock(return_value=response)
+        response.__exit__ = Mock()
+        response.geturl.return_value = settings['hub_https_origin'] + '/system/health'
+        opener = Mock()
+        opener.open.return_value = response
+        loopback = [(2, 1, 6, '', ('127.0.0.1', 443))]
+        payload = {'status': 'healthy', 'product': 'InitiativeTracker', 'hubId': settings['hub_id']}
+        with patch.object(kiosk.socket, 'getaddrinfo', return_value=loopback), \
+             patch.object(kiosk.urllib.request, 'build_opener', return_value=opener), \
+             patch.object(kiosk.json, 'load', return_value=payload):
+            self.assertEqual(kiosk.hub_target(settings), settings['hub_https_origin'] + '/setup')
+            payload['hubId'] = 'wrong'
+            self.assertEqual(kiosk.hub_target(settings), 'http://127.0.0.1:5000/setup')
+            payload['hubId'] = settings['hub_id']
+            response.geturl.return_value = 'https://other.owner-domain.org/system/health'
+            self.assertEqual(kiosk.hub_target(settings), 'http://127.0.0.1:5000/setup')
+
     def test_https_kiosk_rejects_unapproved_origins_without_dns_or_network(self):
         unsafe = [
             'http://hub.owner-domain.org', 'https://hub.owner-domain.org:5445',
