@@ -11,8 +11,9 @@ Use the final reviewed CP15-R1 commit and successful exact-head workflow
 receipts. The source version is 0.1.7; never relabel a 0.1.6 package. N9 CI
 builds the self-contained linux-arm64 package with the canonical PowerShell
 Build/Test/Stage scripts and retains the manifest, package, source commit,
-and their SHA-256 receipt. Native ARM64 qualification and all existing suites
-are required. No hosted release publication is implied by a CI artifact.
+and their SHA-256 receipt. The native ARM64 runner also downloads and executes
+that exact archive (not only a separate native publish), verifies version,
+health, repeat startup, source and hashes. All existing suites are required. No hosted release publication is implied by a CI artifact.
 After separately approved stacked merges, verify the final merged tree matches
 the qualified candidate and rebuild/requalify the actual release commit.
 Use [hub-release.md](hub-release.md) for the graphical installer contract,

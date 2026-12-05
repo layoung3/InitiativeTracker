@@ -17,6 +17,13 @@ is read-only inspection. Apply replaces exactly these three scripts:
 It never invokes an updater/checker/launcher, restarts services, installs packages,
 edits sudoers/LightDM/Labwc/config, stages a release, changes `current`, or touches
 databases, keys, network profiles/credentials, journals or browser pairing data.
+CP15-R1 additionally recognizes the exact previously shipped N9 launcher hash
+`eaa45101302625ac63da42f3da1e35e19798bae7f6aff9cd2fefdfce1335f67a`
+only for the reviewed HTTPS-capable successor hash
+`2f9e67527368d568adee1bccab9bc3b5ac101a8998e604989f2e318eb14983b9`.
+No arbitrary hash override is supported. See the separate
+[0.1.7 existing-hub plan](../docs/setup/cp15-r1-existing-hub-release.md).
+
 It preserves the existing user's Labwc integration byte-for-byte, including its
 marked direct-launch block ending in `&`. It does not add the optional fresh
 installer's process supervisor to an existing desktop. A launcher can disappear

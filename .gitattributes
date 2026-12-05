@@ -6,6 +6,9 @@
 # The updater bundle is hash-pinned and runs on Linux. git archive applies
 # checkout conversion too: keep these bytes LF even with core.autocrlf=true.
 hub-updater/** text eol=lf
+scripts/installation/kiosk.py text eol=lf
+scripts/installation/existing_hub_kiosk.py text eol=lf
+scripts/installation/tests/fixtures/n9-launcher-0.1.6.txt text eol=lf
 
 ###############################################################################
 # Set default behavior for command prompt diff.

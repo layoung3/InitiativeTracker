@@ -66,7 +66,9 @@ public sealed class N9MigrationIntegrationTests
                 {
                     db.Add(new PresentationSettings{Id=1,ApplicationName="Migrated campaign",ShowApplicationLogo=true});
                     db.Add(new PresentationAsset{Scope="character",SubjectId=character,Kind="portrait",OwnerProfileId=profile,BlobId=blob,Length=image.Length,Width=80,Height=40}); db.SaveChanges();
-                    Directory.CreateDirectory(Path.Combine(checkpoint,"Media"));
+                    var mediaDirectory=Path.Combine(checkpoint,"Media");
+                    if(OperatingSystem.IsWindows()) Directory.CreateDirectory(mediaDirectory);
+                    else Directory.CreateDirectory(mediaDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
                     File.WriteAllBytes(Path.Combine(checkpoint,"Media",blob.ToString("N")+".png"),image);
                 }
             }
