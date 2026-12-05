@@ -20,9 +20,9 @@
             </h1>
 
             <p class="text-muted">
-                On the DM device, open
-                <strong>Connected Devices</strong>
-                and approve this display.
+                Ask the DM to open <strong>Connected Devices</strong> and approve
+                the matching pairing code and browser reference. On trusted HTTPS,
+                one DM approval connects and remembers this display browser for 30 days.
             </p>
 
 
@@ -38,6 +38,13 @@
             </div>
 
 
+            @if (Model.PairingReference is not null)
+            {
+                <p class="small mt-2">Browser reference:
+                    <strong class="font-monospace">@Model.PairingReference</strong>
+                </p>
+                <p class="text-muted small">DM approval automatically remembers this browser for 30 days.</p>
+            }
             <div id="pairingStatus"
                  class="mt-4" role="status" aria-live="polite">
 

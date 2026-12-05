@@ -31,6 +31,7 @@ public class IndexModel : PageModel
     }
 
     // New profiles must see their one-time recovery key before requesting approval.
+    public bool RequiresHubApproval => _secureOrigin.TrustedRequest(HttpContext);
     public string ContinueUrl => _secureOrigin.TrustedRequest(HttpContext)
         ? "/secure-access/wait?start=true" : "/player";
 

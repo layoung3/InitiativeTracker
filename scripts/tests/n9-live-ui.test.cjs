@@ -150,8 +150,8 @@ test('normal DM login and player QR journey wait for hub approval automatically'
             await page.locator('[name=JoinCode]').fill(joinCode);
             await page.locator('[name=PlayerName]').fill(name);
             await page.getByRole('button', {name:'Create Player Profile', exact:true}).click();
-            await page.getByText('Save your recovery key').waitFor();
-            await page.getByRole('link', {name:'Continue to My Characters', exact:true}).click();
+            await page.getByRole('heading', {name:'Save Your Recovery Key', exact:true}).waitFor();
+            await page.getByRole('link', {name:/Request Hub Approval|Continue to My Characters/}).click();
             await page.getByRole('heading', {name:'Waiting for approval on hub', exact:true}).waitFor({timeout:20000});
             assert.equal(new URL(page.url()).pathname, '/secure-access/wait');
             return page.locator('[data-browser-reference]').getAttribute('data-browser-reference');
@@ -229,7 +229,7 @@ test('physical overlay approves a joined player and a paired display in their ow
         await player.locator('[name=JoinCode]').fill(join);
         await player.locator('[name=PlayerName]').fill('Physical browser join fixture');
         await player.getByRole('button',{name:'Create Player Profile',exact:true}).click();
-        await player.getByRole('link',{name:'Continue to My Characters'}).click();
+        await player.getByRole('link',{name:/Request Hub Approval|Continue to My Characters/}).click();
         await player.getByRole('heading',{name:'Waiting for approval on hub',exact:true}).waitFor({timeout:20000});
         const playerRef=await player.locator('[data-browser-reference]').getAttribute('data-browser-reference');
         await modal.waitFor({state:'visible',timeout:20000});
@@ -311,7 +311,7 @@ test('actual upload, encounter pairing and realtime portrait/banner replacement 
         await player.goto(base+'/join'); await player.locator('[name=JoinCode]').fill(code);
         await player.locator('[name=PlayerName]').fill('N9 browser fixture');
         await player.getByRole('button',{name:'Create Player Profile',exact:true}).click();
-        await player.getByRole('link',{name:'Continue to My Characters'}).click();
+        await player.getByRole('link',{name:/Request Hub Approval|Continue to My Characters/}).click();
         let playerGrant;
         if(tlsSandbox) {
             // The join link redirects through the auto-begin form and then to
@@ -463,7 +463,7 @@ test('concurrent player and quick-connect display requests remain isolated', {sk
             await page.getByRole('button', {name:'Create Player Profile', exact:true}).click();
             // Keep the one-time recovery key visible until all three identities
             // exist; the Continue link now deliberately starts auto-enrollment.
-            await page.getByRole('link', {name:'Continue to My Characters'}).waitFor();
+            await page.getByRole('link', {name:/Request Hub Approval|Continue to My Characters/}).waitFor();
         }
         await joinPlayer(first, 'Queue player A');
         await joinPlayer(second, 'Queue player B');

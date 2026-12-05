@@ -84,6 +84,18 @@
                                         @request.PairingCode
                                     </strong>
                                 </div>
+                                @if (Model.PairingBrowserReference(request.Id) is string browserReference)
+                                {
+                                    <div class="text-muted small">Browser reference:
+                                        <strong class="font-monospace">@browserReference</strong>
+                                    </div>
+                                    <div class="small text-muted">One approval connects and remembers this exact HTTPS display browser for 30 days.</div>
+                                }
+                                else
+                                {
+                                    <div class="small text-muted">Separate hub approval may be needed
+                                        if secure pairing was not registered.</div>
+                                }
 
                             </div>
 

@@ -23,13 +23,17 @@ public class PairModel : PageModel
 
     private readonly GameSessionService _gameSession;
     private readonly ITrustedBrowserOrigin _secureOrigin;
+    private readonly SecureAccessService _access;
+
+    public string? PairingReference { get; private set; }
 
     public PairModel(DeviceRegistryService deviceRegistry, GameSessionService gameSession,
-        ITrustedBrowserOrigin secureOrigin)
+        ITrustedBrowserOrigin secureOrigin, SecureAccessService access)
     {
         _deviceRegistry = deviceRegistry;
         _gameSession = gameSession;
         _secureOrigin = secureOrigin;
+        _access = access;
     }
 
     public DevicePairingRequest PairingRequest
@@ -46,8 +50,26 @@ public class PairModel : PageModel
                 "/Display/Index");
         }
 
-        PairingRequest =
-            GetOrCreateRequest();
+        PairingRequest = GetOrCreateRequest();
+
+        if (PairingRequest.Status == "Pending" && _secureOrigin.TrustedRequest(HttpContext) && !_secureOrigin.Physical(HttpContext))
+        {
+            var browser = Infrastructure.SecureAccess.Browser(HttpContext, create: true);
+            if (browser is not null)
+            {
+                try
+                {
+                    _access.BindDisplayPairing(PairingRequest.Id, browser, _secureOrigin.Origin);
+                    PairingReference = _access.DisplayPairingReference(PairingRequest.Id);
+                }
+                catch (SecureAccessDenied)
+                {
+                    // Missing/stale binding: the existing secure hub approval is
+                    // still required after ordinary DM pairing. No bypass.
+                }
+                catch (SecureAccessUnavailable) { /* secure approval remains fail-closed */ }
+            }
+        }
 
         return Page();
     }
@@ -99,6 +121,35 @@ public class PairModel : PageModel
                 "Approved" &&
             request.ApprovedDeviceId.HasValue)
         {
+            // A stolen pairing-request cookie cannot consume another
+            // browser's explicit DM preapproval.
+            var trusted = _secureOrigin.TrustedRequest(HttpContext);
+            var browser = trusted ? Infrastructure.SecureAccess.Browser(HttpContext) : null;
+            if (!_access.DisplayPairingAllowsClaim(request.Id, browser, trusted ? _secureOrigin.Origin : null))
+                return StatusCode(403);
+
+            if (trusted && browser is not null)
+            {
+                SecureGrant? approved;
+                try
+                {
+                    approved = _access.FinishApprovedDisplayPairing(
+                        request.Id, browser, _secureOrigin.Origin, request.ApprovedDeviceId.Value);
+                }
+                catch (SecureAccessDenied) { return StatusCode(403); }
+                catch (SecureAccessUnavailable) { return StatusCode(503); }
+                if (approved is { } result)
+                {
+                    await Infrastructure.SecureAccess.SignIn(HttpContext, result);
+                    Infrastructure.SecureAccess.ExtendRememberedBrowserCookie(HttpContext);
+                    _deviceRegistry.MarkPairingClaimed(request.Id);
+                    Response.Cookies.Delete(PairingCookie);
+                    return new JsonResult(new { status = "approved", redirect = "/display" });
+                }
+            }
+
+            // A pairing which was not previously bound to this exact browser
+            // retains the separate secure hub authorization fallback.
             await DeviceAuthenticationService
                 .SignInAsync(
                     HttpContext,
