@@ -531,6 +531,19 @@ public class Encounter
         }
     }
 
+    // An HP-private character can still be ordered and named by the DM,
+    // without requiring or reading any hidden health values.
+    public void UpdateCombatantNameAndInitiative(Guid combatantId, string name, int initiative)
+    {
+        if (IsStarted)
+            throw new InvalidOperationException("Combatant setup cannot be edited after combat starts.");
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Combatant must have a name.", nameof(name));
+        var combatant = GetCombatant(combatantId);
+        combatant.Name = name.Trim();
+        combatant.Initiative = initiative;
+    }
+
     public void UpdateCombatant(
         Guid combatantId,
         string name,

@@ -171,15 +171,14 @@ public class IndexModel : PageModel
         int? currentHp,
         int? maxHp)
     {
-        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return StatusCode(403);
         try
         {
-            _encounterState.UpdateCombatant(
-                id,
-                name,
-                initiative,
-                currentHp,
-                maxHp);
+            // Keep initiative/name management working for the DM. For an
+            // HP-private player, ignore submitted HP fields completely.
+            if (_encounterState.IsPlayerHpPrivateCombatant(id))
+                _encounterState.UpdateCombatantNameAndInitiative(id, name, initiative);
+            else
+                _encounterState.UpdateCombatant(id, name, initiative, currentHp, maxHp);
 
             await BroadcastEncounterAsync();
         }

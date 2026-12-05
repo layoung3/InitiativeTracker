@@ -89,20 +89,27 @@ public sealed class PlayerEncounterPrivacyWebTests
 
         Assert.Equal(HttpStatusCode.Forbidden, (await Post(stranger, url + "?handler=SetHpPrivacy",
             await stranger.Token("/player"), ("hideHp", "false"))).StatusCode);
-        foreach (var handler in new[] { "AdjustHp", "SetHp", "SetTemporaryHp", "UpdateCombatant" })
+        foreach (var handler in new[] { "AdjustHp", "SetHp", "SetTemporaryHp" })
         {
             var fields = handler switch
             {
                 "AdjustHp" => new[] { ("id", combatant.Id.ToString()), ("amount", "-5") },
                 "SetHp" => new[] { ("id", combatant.Id.ToString()), ("currentHp", "1") },
-                "SetTemporaryHp" => new[] { ("id", combatant.Id.ToString()), ("temporaryHp", "0") },
-                _ => new[] { ("id", combatant.Id.ToString()), ("name", "Changed"), ("initiative", "21"),
-                    ("currentHp", "1"), ("maxHp", "20") }
+                _ => new[] { ("id", combatant.Id.ToString()), ("temporaryHp", "0") }
             };
             Assert.Equal(HttpStatusCode.Forbidden, (await Post(dm, "/dm?handler=" + handler,
                 await dm.Token("/dm"), fields)).StatusCode);
         }
+        // A forged pre-combat form carrying HP values may still set the
+        // character's initiative/name, but MUST never affect hidden HP.
+        Assert.Equal(HttpStatusCode.Redirect, (await Post(dm, "/dm?handler=UpdateCombatant",
+            await dm.Token("/dm"),
+            ("id", combatant.Id.ToString()), ("name", "DM Label"), ("initiative", "21"),
+            ("currentHp", "1"), ("maxHp", "1"))).StatusCode);
+        Assert.Equal("DM Label", combatant.Name);
         Assert.Equal(14, combatant.CurrentHp);
+        Assert.Equal(20, combatant.MaxHp);
+        Assert.Equal(3, combatant.TemporaryHp);
 
         Assert.Equal(HttpStatusCode.Redirect, (await Post(player, url + "?handler=SetHpPrivacy",
             await player.Token(url), ("hideHp", "false"))).StatusCode);

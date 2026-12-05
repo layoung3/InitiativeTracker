@@ -480,6 +480,12 @@ public class EncounterStateService
                     playerProfileId));
     }
 
+    public void UpdateCombatantNameAndInitiative(Guid combatantId, string name, int initiative)
+    {
+        ExecuteMutation(() =>
+            CurrentEncounter.UpdateCombatantNameAndInitiative(combatantId, name, initiative));
+    }
+
     public void UpdateCombatant(
         Guid combatantId,
         string name,
