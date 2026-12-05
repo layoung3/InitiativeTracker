@@ -96,10 +96,12 @@ public sealed class N9MigrationIntegrationTests
             {
                 Assert.Equal(Previous,db.Database.GetAppliedMigrations().Last());
                 Assert.Equal(hub,db.ApplicationSettings.Single().HubId); Assert.Equal(session,db.GameSessions.Single().SessionId);
-                Assert.Equal(profile.ToString("D"),
-                    db.Database.SqlQueryRaw<string>(
-                        "SELECT PlayerProfileId AS Value FROM PlayerCharacter WHERE Id = {0}",
-                        character.ToString("D")).Single());
+                // Read from the historical row without assuming EF's exact
+                // SQLite TEXT GUID normalization (upper/lower case).
+                var restoredProfile = db.Database.SqlQueryRaw<string>(
+                    "SELECT PlayerProfileId AS Value FROM PlayerCharacter").Single();
+                Assert.True(string.Equals(profile.ToString("D"), restoredProfile,
+                    StringComparison.OrdinalIgnoreCase));
                 Assert.True(db.RegisteredDevices.Single(x=>x.Id==display).IsTrusted);
                 using var command=db.Database.GetDbConnection().CreateCommand(); db.Database.OpenConnection();
                 command.CommandText="SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('PresentationAssets','PresentationSettings')";
