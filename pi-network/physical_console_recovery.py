@@ -17,6 +17,7 @@ CONTROL = ROOT + 'initiativetracker-network-control'
 RETURN = ROOT + 'initiativetracker-network-return'
 BRIDGE = ROOT + 'initiativetracker-web-network-bridge'
 HOTSPOT = 'InitiativeTracker-Recovery'
+DISCONNECTED = ('', '--', 'unknown')
 UUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z')
 RECOVERY_FINAL = ('none', 'recovered', 'completed')
 RETURN_FINAL = ('none', 'confirmed', 'rolled_back')
@@ -67,7 +68,7 @@ def parse_request(raw):
     action, value = request['action'], request['uuid']
     if action in IDENTITY_ACTIONS and isinstance(value, str) and UUID.fullmatch(value):
         return action, value.lower()
-    if action in ('status', 'list-saved', 'begin-hotspot') and value is None:
+    if action in ('status', 'list-saved', 'begin-hotspot', 'recover-hotspot') and value is None:
         return action, None
     raise ValueError('unsupported console request')
 
@@ -126,13 +127,16 @@ def dispatch(action, uuid, runner=run):
     if action == 'list-saved':
         return {'ok': True, 'profiles': saved(runner)}
     state = status(runner)
-    if action.startswith('begin-'):
+    if action.startswith('begin-') or action == 'recover-hotspot':
         if state['hotspotState'] not in RECOVERY_FINAL or state['returnState'] not in RETURN_FINAL:
             raise RuntimeError('existing transition requires recovery')
         for name in ('network-recovery', 'network-return'):
             if runner(['/usr/bin/systemctl', 'is-active', 'initiativetracker-' + name + '.timer']) != 'active':
                 raise RuntimeError('recovery timer unavailable')
-        if action == 'begin-hotspot' and state['hotspotEnabled'] and state['active'] not in ('', '--', HOTSPOT):
+        if action == 'recover-hotspot' and state['hotspotEnabled'] and state['active'] in DISCONNECTED:
+            result = fields(runner([CONTROL, 'recover-hotspot', '--execute', 'CONFIRM_RECOVERY'], timeout=80))
+            return {'ok': result.get('EXECUTED_ACTION') == 'HOTSPOT_RECOVERED'}
+        if action == 'begin-hotspot' and state['hotspotEnabled'] and state['active'] not in (*DISCONNECTED, HOTSPOT):
             runner([BRIDGE, action])
         elif action == 'begin-return' and state['returnEnabled'] and state['active'] == HOTSPOT and any(p['uuid'] == uuid for p in saved(runner)):
             # Native recovery never implicitly confirms a hotspot transition.

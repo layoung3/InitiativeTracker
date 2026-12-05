@@ -94,7 +94,7 @@ def read_console(action, path=SOCKET, timeout=35):
 
 def console_request(action, identity, path=SOCKET, timeout=None):
     """Fixed native broker protocol; no HTTP fallback or caller-supplied argv."""
-    if action in ('status', 'list-saved', 'begin-hotspot'):
+    if action in ('status', 'list-saved', 'begin-hotspot', 'recover-hotspot'):
         if identity is not None:
             raise ValueError('unexpected identity')
     elif action in ('begin-return', 'confirm-hotspot', 'confirm-return', 'cancel-hotspot', 'cancel-return'):

@@ -114,8 +114,11 @@ class NetworkMenu:
                     text += '\nNo saved Wi-Fi networks available.'
             elif active not in (*NO_CONNECTION, HOTSPOT) and he:
                 choices.append(Choice('begin-hotspot', None, 'Switch to private hotspot'))
+            elif active in ('', '--', 'unknown') and he:
+                text += '\nStart the private hotspot only when Wi-Fi is fully disconnected.'
+                choices.append(Choice('recover-hotspot', None, 'Start private hotspot'))
             elif active in NO_CONNECTION:
-                text += '\nDisconnected recovery is not enabled in this prototype.'
+                text += '\nDisconnected recovery is unavailable.'
         else:
             text += '\nRecovery is in progress or requires attention. Refresh status.'
         if not he or not re:

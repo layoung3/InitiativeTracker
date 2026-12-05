@@ -20,6 +20,7 @@ STATE = Path('/var/lib/initiativetracker-network')
 GATE = Path('/etc/initiativetracker/network/live-switch.enabled')
 RECOVERY = 'InitiativeTracker-Recovery'
 DEVICE = 'wlan0'
+DISCONNECTED = ('', '--', 'unknown')
 NAME = re.compile(r'[A-Za-z0-9_.:-]{1,80}\Z')
 FINAL = ('completed', 'recovered')
 STATES = ('pending', 'target_validated', 'restore_previous', 'activate_recovery', 'recovered', 'completed')
@@ -47,7 +48,8 @@ def command(*args, timeout=20):
 
 
 def current():
-    return command('-g', 'GENERAL.CONNECTION', 'device', 'show', DEVICE).splitlines()[0]
+    lines = command('-g', 'GENERAL.CONNECTION', 'device', 'show', DEVICE).splitlines()
+    return lines[0] if lines else ''
 
 
 def profiles():
@@ -157,6 +159,48 @@ def pending_return():
         return True
 
 
+def recovery_profile_uuid():
+    # Select the unique commissioned AP, not a similarly named connection.
+    matches = []
+    for line in command('-t', '-f', 'UUID,NAME', 'connection', 'show').splitlines():
+        parts = line.split(':', 1)
+        if len(parts) == 2 and parts[1] == RECOVERY:
+            matches.append(str(uuid.UUID(parts[0])))
+    if len(matches) != 1:
+        raise ValueError('expected one private hotspot profile')
+    ident = matches[0]
+    fields = command('--escape', 'no', '-g',
+        'connection.id,connection.interface-name,802-11-wireless.mode,ipv4.method,ipv4.addresses,ipv6.method',
+        'connection', 'show', 'uuid', ident).splitlines()
+    if fields != [RECOVERY, DEVICE, 'ap', 'shared', '10.84.0.1/24', 'disabled']:
+        raise ValueError('private hotspot profile does not match commissioned settings')
+    return ident
+
+
+def disconnected_hotspot(d):
+    """An explicit recovery from no connection, never a switch from a live one.
+
+    Both existing controller locks are held by run(). No previous link exists
+    to restore, so this does not create a normal return/confirmation journal.
+    """
+    if not enabled():
+        raise PermissionError('live switching disabled')
+    if (d and d['state'] not in FINAL) or pending_return():
+        raise ValueError('another transition requires recovery')
+    ident = recovery_profile_uuid()
+    # Recheck immediately before activation. An associating device may have
+    # no usable address yet; only NetworkManager's disconnected state qualifies.
+    if current() not in DISCONNECTED or not command('-g', 'GENERAL.STATE', 'device', 'show', DEVICE).startswith('30 '):
+        raise ValueError('Wi-Fi is not fully disconnected; refresh status')
+    command('--wait', '25', 'connection', 'up', 'uuid', ident, 'ifname', DEVICE, timeout=35)
+    active = [line.split(':', 1)[0] for line in
+        command('-t', '-f', 'UUID,DEVICE', 'connection', 'show', '--active').splitlines()
+        if line.endswith(':' + DEVICE)]
+    if active != [ident] or current() != RECOVERY or not command('-g', 'GENERAL.STATE', 'device', 'show', DEVICE).startswith('100 '):
+        raise RuntimeError('private hotspot activation not verified')
+    print('EXECUTED_ACTION=HOTSPOT_RECOVERED')
+
+
 def require_transition(d, expected):
     if not isinstance(expected, str):
         raise ValueError('invalid transition identity')
@@ -190,6 +234,9 @@ def run(args):
         if expected and args.action not in ('confirm','cancel'):
             raise ValueError('unexpected transition identity')
         if args.action == 'status': print('EXECUTED_ACTION=NONE'); return
+        if args.action == 'recover-hotspot':
+            if args.execute != 'CONFIRM_RECOVERY': raise ValueError('explicit recovery confirmation required')
+            disconnected_hotspot(d); return
         if args.action == 'begin':
             if args.execute != 'CONFIRM_DISCONNECT': raise ValueError('explicit confirmation required')
             if pending_return(): raise ValueError('saved Wi-Fi return pending')
@@ -218,7 +265,7 @@ def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action',choices=('status','tick','begin','confirm','cancel'))
+    p.add_argument('action',choices=('status','tick','begin','confirm','cancel','recover-hotspot'))
     p.add_argument('--transition-id',default='')
     p.add_argument('--target',default=RECOVERY)
     p.add_argument('--seconds',type=int,default=180)

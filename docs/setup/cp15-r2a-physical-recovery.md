@@ -217,3 +217,26 @@ component installation are not qualified by these tests. No production service
 or network was modified. Disconnected recovery, Wi-Fi credential entry, guarded
 broker and desktop provisioning, actual hardware acceptance, and subsequent
 portable HTTPS/player onboarding remain open. Keep the PR draft.
+
+## Fourth increment — disconnected hotspot recovery
+
+A separate native recovery operation is available when the hub has no active
+Wi-Fi connection. It uses the existing live-switch gate and common controller
+lock order, refuses pending transitions, selects the unique commissioned AP by
+UUID, and verifies its interface, AP mode, shared IPv4 address and disabled IPv6.
+It rechecks NetworkManager's fully disconnected state immediately before
+requesting activation, then verifies the active profile and device state before
+acknowledging success. It does not edit connection profiles, invent a previous
+connection, or write a normal switch/return journal. The operator must explicitly
+review and apply it; no automatic retry is added.
+
+The native menu offers this action only on disconnected status. Existing
+automatic boot fallback and supervised saved-Wi-Fi return are retained. A
+connection still being established is refused by the controller. Independent
+NetworkManager actors are not serialized by these controller locks; actual radio
+and competing-autoconnect behavior must be tested on a disposable Pi.
+
+Added six disconnected controller fixtures, a broker test and a menu test.
+Exact-head CI and owner WSL tests are required before acceptance. No controller,
+broker, service or profile was changed on a physical hub. Native credential
+entry and guarded component installation remain unfinished. Keep this draft.

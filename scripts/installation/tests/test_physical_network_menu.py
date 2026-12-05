@@ -76,13 +76,28 @@ class NetworkMenuTests(unittest.TestCase):
             {'returnState': 'pending'},
             {'hotspotState': 'pending', 'hotspotTransitionId': ID, 'returnState': 'pending', 'returnTransitionId': OTHER},
             {'hotspotEnabled': False},
-            {'active': '--'},
+            {'active': '--', 'hotspotEnabled': False},
             {'hotspotState': 'restore_previous'}):
             old = dict(self.state)
             self.state.update(changes)
             with self.subTest(changes=changes):
                 self.assertEqual(self.model.snapshot().choices, ())
             self.state = old
+
+    def test_disconnected_hotspot_is_explicit_and_rechecked(self):
+        self.state['active'] = '--'
+        snapshot = self.model.snapshot()
+        choice, = snapshot.choices
+        self.assertEqual((choice.action, choice.identity), ('recover-hotspot', None))
+        self.request.assert_called_once_with('status', None)
+        self.state['active'] = 'Fixture Wi-Fi'
+        with self.assertRaisesRegex(menu.MenuError, 'changed'):
+            self.model.apply(snapshot, choice)
+        self.assertNotIn(('recover-hotspot', None), [c.args for c in self.request.call_args_list])
+        self.state['active'] = '--'
+        self.reply = {'ok': True}
+        self.assertIn('acknowledged', self.model.apply(snapshot, choice))
+        self.request.assert_called_with('recover-hotspot', None)
 
     def test_unacknowledged_operation_is_not_retried(self):
         snapshot = self.model.snapshot()

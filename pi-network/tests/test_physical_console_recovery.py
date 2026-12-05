@@ -29,6 +29,8 @@ class ConsoleTests(unittest.TestCase):
                 return 'RETURN_ACTION=' + confirmation
             if argv == [console.RETURN, 'cancel', '--transition-id', TRANSITION]:
                 return 'RETURN_ACTION=ROLLED_BACK_TO_PRIVATE_HOTSPOT'
+            if argv == [console.CONTROL, 'recover-hotspot', '--execute', 'CONFIRM_RECOVERY']:
+                return 'EXECUTED_ACTION=HOTSPOT_RECOVERED'
             if argv == [console.CONTROL, 'confirm', '--transition-id', TRANSITION]:
                 return 'EXECUTED_ACTION=CONFIRMED'
             if argv == [console.CONTROL, 'cancel', '--transition-id', TRANSITION]:
@@ -97,6 +99,16 @@ class ConsoleTests(unittest.TestCase):
                 console.parse_request(json.dumps({'action': action, 'uuid': None}).encode())
             self.assertEqual(console.parse_request(json.dumps({'action': action, 'uuid': TRANSITION}).encode()),
                              (action, TRANSITION))
+
+    def test_disconnected_recovery_is_explicit_and_checks_controller_receipt(self):
+        runner = self.runner(active='--')
+        self.assertEqual(console.parse_request(b'{"action":"recover-hotspot","uuid":null}'), ('recover-hotspot', None))
+        self.assertTrue(console.dispatch('recover-hotspot', None, runner)['ok'])
+        runner.assert_any_call([console.CONTROL, 'recover-hotspot', '--execute', 'CONFIRM_RECOVERY'], timeout=80)
+        for runner in (self.runner(), self.runner(active='--', returning='pending'), self.runner(active='--', timer='inactive')):
+            with self.assertRaises(RuntimeError):
+                console.dispatch('recover-hotspot', None, runner)
+            self.assertFalse(any(call.args[0][1:2] == ['recover-hotspot'] for call in runner.call_args_list))
 
     def test_peer_and_framing_checks(self):
         runner = self.runner()
