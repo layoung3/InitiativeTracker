@@ -34,7 +34,8 @@ public class IndexModel : PageModel
 
     public IReadOnlyList<ConnectedPlayerOption> ConnectedPlayers { get; private set; } = [];
 
-    public Encounter Encounter => _encounterState.CurrentEncounter;
+    private Encounter? _dmVisibleEncounter;
+    public Encounter Encounter => _dmVisibleEncounter ??= _encounterState.GetDmVisibleEncounter();
 
     public string CurrentDisplayTheme => _encounterState.CurrentDisplayTheme;
 

@@ -28,6 +28,15 @@
        HEADER
        ============================================================ *@
 
+    @if (TempData["CharacterEncounterMessage"] is string notice)
+    {
+        <div class="alert alert-success" role="status">@notice</div>
+    }
+    @if (TempData["CharacterEncounterError"] is string error)
+    {
+        <div class="alert alert-warning" role="alert">@error</div>
+    }
+
     <div class="card mb-3 character-header">
 
         <img src="@InitiativeTracker.Web.Services.MediaPaths.CharacterBanner(Model.Character.Id)" class="tracker-banner" data-tracker-media alt="" />
@@ -325,6 +334,20 @@
 
                     </div>
 
+
+                    <form method="post"
+                          asp-page-handler="SetHpPrivacy"
+                          asp-route-id="@Model.Character.Id"
+                          class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                        <input type="hidden" name="hideHp" value="@(!Model.Character.HideHpFromDmAndDisplay ? "true" : "false")" />
+                        <span class="small text-body-secondary">
+                            HP sharing: <strong>@(Model.Character.HideHpFromDmAndDisplay ? "Private" : "Visible")</strong>
+                            <span class="ms-1">(you always see your HP)</span>
+                        </span>
+                        <button type="submit" class="btn btn-sm btn-outline-secondary">
+                            @(Model.Character.HideHpFromDmAndDisplay ? "Show HP to DM and display" : "Hide HP from DM and display")
+                        </button>
+                    </form>
 
                     @* ============================================================
                        HP EDITOR
@@ -4470,9 +4493,37 @@
         </div>
     }
 
-    @if (Model.EncounterCombatant is not null &&
-         Model.IsEncounterStarted &&
-         Model.IsControlled)
+    @if (!Model.IsEncounterStarted)
+    {
+        <div class="character-combat-bar" role="region" aria-label="Pre-combat initiative controls">
+            <div class="container character-combat-bar-content flex-wrap">
+                <div>
+                    <div class="fw-bold">@(Model.EncounterCombatant is null ? "Join Encounter" : "Ready for Combat")</div>
+                    <div class="small text-muted">
+                        @(Model.EncounterCombatant is null ? "Add this character and enter initiative" : "Change your initiative before combat starts")
+                    </div>
+                </div>
+                <form method="post"
+                      asp-page-handler="@(Model.EncounterCombatant is null ? "JoinEncounter" : "UpdateEncounterInitiative")"
+                      asp-route-id="@Model.Character.Id"
+                      class="d-flex align-items-end flex-wrap gap-2">
+                    <div>
+                        <label class="form-label small mb-1" for="character-initiative-input">Initiative</label>
+                        <input id="character-initiative-input" type="number" name="initiative"
+                               value="@(Model.EncounterCombatant?.Initiative ?? 0)"
+                               min="-100" max="100" step="1" required
+                               class="form-control" style="width:6rem" />
+                    </div>
+                    <button type="submit" class="btn btn-primary">
+                        @(Model.EncounterCombatant is null ? "Join Combat" : "Save Initiative")
+                    </button>
+                </form>
+            </div>
+        </div>
+    }
+    else if (Model.EncounterCombatant is not null &&
+             Model.IsEncounterStarted &&
+             Model.IsControlled)
     {
         <div class="character-combat-bar"
              role="region"

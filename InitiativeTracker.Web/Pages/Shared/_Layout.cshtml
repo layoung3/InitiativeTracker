@@ -30,6 +30,7 @@
     @* Kiosk-only escape hatch. Setup itself stays loopback restricted. *@
     @if (Context.Connection.RemoteIpAddress is System.Net.IPAddress remote &&
          System.Net.IPAddress.IsLoopback(remote) &&
+         !User.IsInRole("DM") &&
          !Context.Request.Path.StartsWithSegments("/setup"))
     {
         <nav class="position-fixed bottom-0 end-0 m-3" style="z-index: 1050;" aria-label="Physical hub navigation">

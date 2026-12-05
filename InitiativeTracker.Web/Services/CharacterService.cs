@@ -47,6 +47,33 @@ public class CharacterService
                      x.IsActive);
     }
 
+    // Read only the identities needed for server-side HP redaction; returning
+    // private character HP to DM or display callers is not permitted.
+    public IReadOnlySet<Guid> GetPrivateHpCharacterIds(IEnumerable<Guid> characterIds)
+    {
+        var ids = characterIds.Distinct().ToArray();
+        if (ids.Length == 0) return new HashSet<Guid>();
+        using var db = _dbContextFactory.CreateDbContext();
+        return db.PlayerCharacters.AsNoTracking()
+            .Where(c => ids.Contains(c.Id) && c.IsActive && c.HideHpFromDmAndDisplay)
+            .Select(c => c.Id).ToHashSet();
+    }
+
+    public void SetHpPrivacy(Guid characterId, Guid ownerProfileId, bool hideHp)
+    {
+        lock (_lock)
+        {
+            using var db = _dbContextFactory.CreateDbContext();
+            var character = db.PlayerCharacters.SingleOrDefault(c =>
+                c.Id == characterId && c.PlayerProfileId == ownerProfileId && c.IsActive)
+                ?? throw new ArgumentException("Character was not found for this player.");
+            if (character.HideHpFromDmAndDisplay == hideHp) return;
+            character.HideHpFromDmAndDisplay = hideHp;
+            character.UpdatedAtUtc = DateTime.UtcNow;
+            db.SaveChanges();
+        }
+    }
+
     public PlayerCharacter CreateCharacter(
         Guid playerProfileId,
         string name)

@@ -540,6 +540,58 @@ public class CharacterModel : PageModel
                     .GetDisplayState());
     }
 
+    // Player-owned pre-combat actions share the existing encounter service
+    // authority rather than trusting submitted profile or combatant IDs.
+    public async Task<IActionResult> OnPostJoinEncounterAsync(Guid id, int initiative)
+    {
+        var failure = ValidateOwnedCharacter(id, out _, out var profileId);
+        if (failure is not null) return failure;
+        if (initiative is < -100 or > 100) return BadRequest("Initiative must be between -100 and 100.");
+        try
+        {
+            _encounterState.AddPlayerCharacter(id,
+                submittingPlayerProfileId: profileId, initialInitiative: initiative);
+            await BroadcastEncounterAsync();
+            TempData["CharacterEncounterMessage"] = "Joined the encounter with your initiative.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            TempData["CharacterEncounterError"] = ex.Message;
+        }
+        return RedirectToPage(new { id });
+    }
+
+    public async Task<IActionResult> OnPostUpdateEncounterInitiativeAsync(Guid id, int initiative)
+    {
+        var failure = ValidateOwnedCharacter(id, out _, out _);
+        if (failure is not null) return failure;
+        if (initiative is < -100 or > 100) return BadRequest("Initiative must be between -100 and 100.");
+        try
+        {
+            _encounterState.SetPlayerCharacterInitiative(id, initiative);
+            await BroadcastEncounterAsync();
+            TempData["CharacterEncounterMessage"] = "Initiative updated.";
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+        {
+            TempData["CharacterEncounterError"] = ex.Message;
+        }
+        return RedirectToPage(new { id });
+    }
+
+    public async Task<IActionResult> OnPostSetHpPrivacyAsync(Guid id, bool hideHp)
+    {
+        var failure = ValidateOwnedCharacter(id, out _, out var profileId);
+        if (failure is not null) return failure;
+
+        _characterService.SetHpPrivacy(id, profileId, hideHp);
+        await BroadcastEncounterAsync(); // DM reload + redacted display state
+        TempData["CharacterEncounterMessage"] = hideHp
+            ? "Your HP is now private from the DM and Initiative Display."
+            : "Your HP is now visible to the DM and Initiative Display.";
+        return RedirectToPage(new { id });
+    }
+
     public async Task<IActionResult> OnPostAdjustHpAsync(Guid id, int amount)
     {
         var ownershipResult =

@@ -166,6 +166,9 @@ namespace InitiativeTracker.Web.Migrations
                     b.Property<int>("ExhaustionLevel")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("HideHpFromDmAndDisplay")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("ImagePath")
                         .HasColumnType("TEXT");
 
