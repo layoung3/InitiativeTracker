@@ -73,8 +73,10 @@ public sealed class DisplaySingleDmApprovalWebTests
         Assert.DoesNotContain(host.Access.PhysicalRequests(), x => x.Purpose == "enroll-display");
 
         // A second browser with the same pairing cookie cannot redeem again.
-        Assert.Equal(HttpStatusCode.Forbidden,
-            (await impostor.Send("/display/pair?handler=Status")).StatusCode);
+        var replay = await impostor.Send("/display/pair?handler=Status");
+        Assert.DoesNotContain("\\"status\\":\\"approved\\"",
+            await replay.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Redirect, (await impostor.Send("/display")).StatusCode);
         host.DeleteOnDispose();
     }
 
