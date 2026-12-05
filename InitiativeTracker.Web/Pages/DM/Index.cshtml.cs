@@ -37,6 +37,15 @@ public class IndexModel : PageModel
     private Encounter? _dmVisibleEncounter;
     public Encounter Encounter => _dmVisibleEncounter ??= _encounterState.GetDmVisibleEncounter();
 
+    private IReadOnlySet<Guid>? _privateHpIds;
+    private IReadOnlySet<Guid> PrivateHpIds => _privateHpIds ??=
+        _characterService.GetPrivateHpCharacterIds(_encounterState.CurrentEncounter.Combatants
+            .Where(c => c.PlayerCharacterId.HasValue)
+            .Select(c => c.PlayerCharacterId!.Value));
+
+    public bool IsPlayerHpPrivate(Combatant combatant) =>
+        combatant.PlayerCharacterId is Guid id && PrivateHpIds.Contains(id);
+
     public string CurrentDisplayTheme => _encounterState.CurrentDisplayTheme;
 
     [BindProperty]
@@ -162,6 +171,7 @@ public class IndexModel : PageModel
         int? currentHp,
         int? maxHp)
     {
+        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return Forbid();
         try
         {
             _encounterState.UpdateCombatant(
@@ -253,6 +263,7 @@ public class IndexModel : PageModel
 
     public async Task<IActionResult> OnPostAdjustHp(Guid id, int amount)
     {
+        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return Forbid();
         try
         {
             _encounterState.AdjustHp(
@@ -279,6 +290,7 @@ public class IndexModel : PageModel
     Guid id,
     int? currentHp)
     {
+        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return Forbid();
         if (!currentHp.HasValue)
         {
             ModelState.AddModelError(
@@ -320,6 +332,7 @@ public class IndexModel : PageModel
     Guid id,
     int temporaryHp)
     {
+        if (_encounterState.IsPlayerHpPrivateCombatant(id)) return Forbid();
         try
         {
             _encounterState.SetTemporaryHp(
@@ -659,10 +672,12 @@ public class IndexModel : PageModel
                             character.Level,
 
                         CurrentHp =
-                            character.CurrentHp,
+                            character.HideHpFromDmAndDisplay ? 0 : character.CurrentHp,
 
                         MaxHp =
-                            character.MaxHp,
+                            character.HideHpFromDmAndDisplay ? 0 : character.MaxHp,
+
+                        IsHpPrivate = character.HideHpFromDmAndDisplay,
 
                         AlreadyAdded =
                             alreadyAdded
