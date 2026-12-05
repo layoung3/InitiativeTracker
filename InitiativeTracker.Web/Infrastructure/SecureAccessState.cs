@@ -184,6 +184,13 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
 {
     private readonly object gate = new();
     private readonly Dictionary<Guid, SecureEnrollment> pending = [];
+
+    // Short-lived, same-process pairing intents. They do not survive restart,
+    // and carry only the hash of the already-issued host-only secure browser cookie.
+    // There is no persistent authorization until the exact display redeems it.
+    private sealed record PairedDisplayIntent(Guid Id, string Browser, string Origin, Guid Session,
+        DateTimeOffset Expires, bool RememberRequested = false, Guid? Approver = null, int ApproverGeneration = 0);
+    private readonly Dictionary<Guid, PairedDisplayIntent> displayPairings = [];
     private readonly Dictionary<string, (DateTimeOffset Start, int Count)> rates = [];
     private bool failed;
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
@@ -240,6 +247,8 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
     private void Cleanup()
     {
         foreach (var item in pending.Values.Where(p => p.Expires <= Now || p.Expires > Now.AddMinutes(5) || p.Attempts >= 5).ToArray()) pending.Remove(item.Id);
+        foreach (var item in displayPairings.Values.Where(p => p.Expires <= Now || p.Expires > Now.AddMinutes(5)).ToArray())
+            displayPairings.Remove(item.Id);
         foreach (var key in rates.Where(p => p.Value.Start.AddMinutes(1) <= Now).Select(p => p.Key).ToArray()) rates.Remove(key);
     }
     private void Rate(string key)
@@ -276,6 +285,118 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
     private static SecureEnrollment Public(SecureEnrollment request) => request with { Code = "", Browser = "", Identity = request.Identity with { Stamp = "" } };
     private SecureEnrollment? FindBrowser(string browser) { Cleanup(); return pending.Values.SingleOrDefault(p => p.Browser == browser); }
     public SecureEnrollment? ForBrowser(string browser) { lock (gate) return FindBrowser(browser) is { } request ? Public(request) : null; }
+
+    // A newly pairing display records its exact HTTPS browser binding *before*
+    // the DM acts. No unauthenticated request may approve this binding.
+    public void BindDisplayPairing(Guid id, string browser, string origin)
+    {
+        lock (gate)
+        {
+            Cleanup();
+            if (id == Guid.Empty || browser.Length != 64 || origin.Length is < 8 or > 300 ||
+                !origin.StartsWith("https://", StringComparison.Ordinal) || Read() is null)
+                throw new SecureAccessDenied();
+            if (displayPairings.TryGetValue(id, out var existing))
+            {
+                if (existing.Browser != browser || existing.Origin != origin ||
+                    existing.Session != session.CurrentSession.SessionId)
+                    throw new SecureAccessDenied();
+                return; // Never extend its lifetime or reset explicit opt-in.
+            }
+            if (displayPairings.Count >= 32) throw new SecureAccessDenied();
+            displayPairings.Add(id, new PairedDisplayIntent(id, browser, origin,
+                session.CurrentSession.SessionId, Now.AddMinutes(5)));
+        }
+    }
+
+    public string? DisplayPairingReference(Guid id)
+    {
+        lock (gate)
+        {
+            Cleanup();
+            return displayPairings.TryGetValue(id, out var record) ? record.Browser[..32] : null;
+        }
+    }
+
+    public bool DisplayPairingRemembered(Guid id, string browser, string origin)
+    {
+        lock (gate)
+        {
+            Cleanup();
+            return displayPairings.TryGetValue(id, out var record) && record.Browser == browser &&
+                record.Origin == origin && record.RememberRequested;
+        }
+    }
+
+    public void SetDisplayPairingRemember(Guid id, string browser, string origin, bool remember)
+    {
+        lock (gate)
+        {
+            Cleanup();
+            if (!displayPairings.TryGetValue(id, out var record) || record.Browser != browser ||
+                record.Origin != origin || record.Approver is not null) throw new SecureAccessDenied();
+            displayPairings[id] = record with { RememberRequested = remember };
+        }
+    }
+
+    // A current, revocable secure DM grant authorizes a *specific already-bound*
+    // pairing. The old pairing code alone never carries this authorization.
+    public void ApproveDisplayPairing(SecureGrant dm, Guid id)
+    {
+        lock (gate)
+        {
+            Cleanup();
+            var current = Validate(dm.Id, dm.Generation, dm.Epoch, dm.Browser, dm.Origin);
+            if (current != dm || dm.Identity.Role != "DM" || !displayPairings.TryGetValue(id, out var record) ||
+                record.Approver is not null || record.Origin != dm.Origin ||
+                record.Session != dm.Identity.Session) throw new SecureAccessDenied();
+            displayPairings[id] = record with { Approver = dm.Id, ApproverGeneration = dm.Generation };
+        }
+    }
+
+    public void CancelDisplayPairing(Guid id)
+    {
+        lock (gate) displayPairings.Remove(id);
+    }
+
+    // This is invoked only after the registry reports this exact request
+    // approved with its matching registered display ID. A lost/revoked DM grant,
+    // different browser, expired intent, or changed display trust fails closed.
+    // The caller may then use the existing separate physical-hub approval flow.
+    public (SecureGrant Grant, bool RememberRequested)? FinishApprovedDisplayPairing(
+        Guid id, string browser, string origin, Guid deviceId)
+    {
+        lock (gate)
+        {
+            Cleanup();
+            if (!displayPairings.TryGetValue(id, out var record) || record.Browser != browser ||
+                record.Origin != origin || record.Session != session.CurrentSession.SessionId ||
+                record.Approver is not Guid approverId)
+                return null;
+            var state = Read() ?? throw new SecureAccessUnavailable();
+            var approver = state.Grants.SingleOrDefault(g => g.Id == approverId);
+            if (approver is null || approver.Identity.Role != "DM" ||
+                approver.Generation != record.ApproverGeneration ||
+                approver.Identity.Session != record.Session ||
+                Validate(approver.Id, approver.Generation, approver.Epoch, approver.Browser, origin) is null)
+                return null;
+
+            var displayPrincipal = Principal(
+                new SecureIdentity("Display", record.Session, null, null, null, deviceId, ""), "paired-display");
+            var identity = Capture(displayPrincipal);
+            if (identity is null || identity.Role != "Display" || identity.Display != deviceId ||
+                identity.Session != record.Session || !StillMatches(identity))
+                return null;
+            // Consume before durable grant issuance. If the write fails, a
+            // repeat poll cannot reuse the old preapproval.
+            displayPairings.Remove(id);
+            var request = new SecureEnrollment(Guid.NewGuid(), browser[..32], "enroll-display",
+                identity, browser, origin, Now.AddMinutes(5), "");
+            var grant = Issue(state, request);
+            Save(state);
+            return (grant, record.RememberRequested);
+        }
+    }
 
     // A normal waiting browser may explicitly opt in to remembering its exact
     // role/session/credential after the pending physical or DM approval finishes.

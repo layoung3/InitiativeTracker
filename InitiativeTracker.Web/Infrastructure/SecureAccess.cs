@@ -206,7 +206,7 @@ public static class SecureAccess
             // or new SignalR handshake access after its secure grant ends.
             // Existing HTTP compatibility remains separately gated.
             if (origin.TrustedRequest(context) &&
-                context.User.HasClaim(c => c.Type == GrantedLoginClaim) &&
+                (context.User.IsInRole("Player") || context.User.IsInRole("Display")) &&
                 (context.Request.Path.StartsWithSegments("/player") ||
                  context.Request.Path.StartsWithSegments("/display") ||
                  context.Request.Path.StartsWithSegments("/hubs/encounter")) &&

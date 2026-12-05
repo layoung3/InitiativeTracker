@@ -1,5 +1,6 @@
 using InitiativeTracker.Web.Data;
 using InitiativeTracker.Web.Hubs;
+using InitiativeTracker.Web.Infrastructure;
 using InitiativeTracker.Web.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -16,19 +17,28 @@ public class DevicesModel : PageModel
     private readonly PlayerRegistryService _playerRegistry;
     private readonly GameSessionService _gameSession;
     private readonly EncounterStateService _encounterState;
+    private readonly SecureAccessService _secureAccess;
+    private readonly ITrustedBrowserOrigin _secureOrigin;
+
+    public string? PairingBrowserReference(Guid id) =>
+        _secureAccess.DisplayPairingReference(id);
 
     public DevicesModel(
     DeviceRegistryService deviceRegistry,
     PlayerRegistryService playerRegistry,
     GameSessionService gameSession,
     IHubContext<EncounterHub> encounterHub,
-    EncounterStateService encounterState)
+    EncounterStateService encounterState,
+    SecureAccessService secureAccess,
+    ITrustedBrowserOrigin secureOrigin)
     {
         _deviceRegistry = deviceRegistry;
         _playerRegistry = playerRegistry;
         _gameSession = gameSession;
         _encounterHub = encounterHub;
         _encounterState = encounterState;
+        _secureAccess = secureAccess;
+        _secureOrigin = secureOrigin;
     }
 
     public IReadOnlyList<DevicePairingRequest> PendingRequests
@@ -45,11 +55,31 @@ public class DevicesModel : PageModel
         LoadDevices();
     }
 
-    public IActionResult OnPostApprove(
-        Guid id)
+    public async Task<IActionResult> OnPostApproveAsync(Guid id)
     {
-        _deviceRegistry
-            .ApprovePairing(id);
+        var request = _deviceRegistry.GetPairingRequest(id);
+        if (request is null || request.Status != "Pending" ||
+            request.ExpiresAtUtc <= DateTime.UtcNow) return StatusCode(403);
+
+        // This exact, already-bound browser is approved by the validated
+        // secure DM grant in a single action. A lost binding falls back to
+        // the old hub approval screen, never to unauthenticated display access.
+        var bound = _secureOrigin.TrustedRequest(HttpContext) &&
+            _secureAccess.DisplayPairingReference(id) is not null;
+        if (bound)
+        {
+            var dm = await SecureAccess.Current(HttpContext);
+            if (dm is null || dm.Identity.Role != "DM") return StatusCode(403);
+            try { _secureAccess.ApproveDisplayPairing(dm, id); }
+            catch (SecureAccessDenied) { return StatusCode(403); }
+            catch (SecureAccessUnavailable) { return StatusCode(503); }
+        }
+        try { _deviceRegistry.ApprovePairing(id); }
+        catch
+        {
+            if (bound) _secureAccess.CancelDisplayPairing(id);
+            throw;
+        }
 
         return RedirectToPage();
     }
@@ -59,6 +89,7 @@ public class DevicesModel : PageModel
     {
         _deviceRegistry
             .RejectPairing(id);
+        _secureAccess.CancelDisplayPairing(id);
 
         return RedirectToPage();
     }

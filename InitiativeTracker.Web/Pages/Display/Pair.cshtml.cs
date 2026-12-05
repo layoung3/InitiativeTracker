@@ -23,13 +23,18 @@ public class PairModel : PageModel
 
     private readonly GameSessionService _gameSession;
     private readonly ITrustedBrowserOrigin _secureOrigin;
+    private readonly SecureAccessService _access;
+
+    public string? PairingReference { get; private set; }
+    public bool RememberRequested { get; private set; }
 
     public PairModel(DeviceRegistryService deviceRegistry, GameSessionService gameSession,
-        ITrustedBrowserOrigin secureOrigin)
+        ITrustedBrowserOrigin secureOrigin, SecureAccessService access)
     {
         _deviceRegistry = deviceRegistry;
         _gameSession = gameSession;
         _secureOrigin = secureOrigin;
+        _access = access;
     }
 
     public DevicePairingRequest PairingRequest
@@ -46,8 +51,28 @@ public class PairModel : PageModel
                 "/Display/Index");
         }
 
-        PairingRequest =
-            GetOrCreateRequest();
+        PairingRequest = GetOrCreateRequest();
+
+        if (_secureOrigin.TrustedRequest(HttpContext))
+        {
+            var browser = Infrastructure.SecureAccess.Browser(HttpContext, create: true);
+            if (browser is not null)
+            {
+                try
+                {
+                    _access.BindDisplayPairing(PairingRequest.Id, browser, _secureOrigin.Origin);
+                    PairingReference = _access.DisplayPairingReference(PairingRequest.Id);
+                    RememberRequested = _access.DisplayPairingRemembered(
+                        PairingRequest.Id, browser, _secureOrigin.Origin);
+                }
+                catch (SecureAccessDenied)
+                {
+                    // Missing/stale binding: the existing secure hub approval is
+                    // still required after ordinary DM pairing. No bypass.
+                }
+                catch (SecureAccessUnavailable) { /* secure approval remains fail-closed */ }
+            }
+        }
 
         return Page();
     }
@@ -99,6 +124,27 @@ public class PairModel : PageModel
                 "Approved" &&
             request.ApprovedDeviceId.HasValue)
         {
+            if (_secureOrigin.TrustedRequest(HttpContext) &&
+                Infrastructure.SecureAccess.Browser(HttpContext) is { } browser)
+            {
+                var approved = _access.FinishApprovedDisplayPairing(
+                    request.Id, browser, _secureOrigin.Origin, request.ApprovedDeviceId.Value);
+                if (approved is { } result)
+                {
+                    await Infrastructure.SecureAccess.SignIn(HttpContext, result.Grant);
+                    if (result.RememberRequested)
+                    {
+                        _access.Remember(result.Grant, "Display browser");
+                        Infrastructure.SecureAccess.ExtendRememberedBrowserCookie(HttpContext);
+                    }
+                    _deviceRegistry.MarkPairingClaimed(request.Id);
+                    Response.Cookies.Delete(PairingCookie);
+                    return new JsonResult(new { status = "approved", redirect = "/display" });
+                }
+            }
+
+            // A pairing which was not previously bound to this exact browser
+            // retains the separate secure hub authorization fallback.
             await DeviceAuthenticationService
                 .SignInAsync(
                     HttpContext,
@@ -128,8 +174,28 @@ public class PairModel : PageModel
         });
     }
 
+    public IActionResult OnPostRememberPreference(bool remember = false)
+    {
+        if (!_secureOrigin.TrustedRequest(HttpContext)) return StatusCode(426);
+        if (Request.Headers.Origin.ToString() != _secureOrigin.Origin) return StatusCode(403);
+        if (!TryGetRequestId(out var id) ||
+            Infrastructure.SecureAccess.Browser(HttpContext) is not { } browser)
+            return StatusCode(403);
+        var pairing = _deviceRegistry.GetPairingRequest(id);
+        if (pairing is null || pairing.Status != "Pending" || pairing.ExpiresAtUtc <= DateTime.UtcNow)
+            return StatusCode(403);
+        try
+        {
+            _access.SetDisplayPairingRemember(id, browser, _secureOrigin.Origin, remember);
+            return RedirectToPage();
+        }
+        catch (SecureAccessDenied) { return StatusCode(403); }
+        catch (SecureAccessUnavailable) { return StatusCode(503); }
+    }
+
     public IActionResult OnPostRestart()
     {
+        if (TryGetRequestId(out var requestId)) _access.CancelDisplayPairing(requestId);
         Response.Cookies.Delete(
             PairingCookie);
 
