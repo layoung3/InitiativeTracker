@@ -157,9 +157,14 @@
                                             <div class="small text-muted">
                                                 Level @character.Level
                                                 ·
-                                                HP @character.CurrentHp
-                                                /
-                                                @character.MaxHp
+                                                @if (character.IsHpPrivate)
+                                                {
+                                                    <span class="badge text-bg-secondary">HP private to player</span>
+                                                }
+                                                else
+                                                {
+                                                    <span>HP @character.CurrentHp / @character.MaxHp</span>
+                                                }
                                             </div>
 
                                         </div>
@@ -473,6 +478,8 @@
                                         </div>
 
 
+                                        @if (!Model.IsPlayerHpPrivate(combatant))
+                                        {
                                         <div class="col-md-2">
 
                                             <label class="form-label small">
@@ -503,11 +510,18 @@
                                             form-control-sm" />
 
                                         </div>
-
+                                        }
+                                        else
+                                        {
+                                            <div class="col-md-4 text-body-secondary small" role="note">
+                                                HP is private to this player. HP changes must come from their character sheet.
+                                            </div>
+                                        }
 
                                         <div class="col-md-2">
 
                                             <button type="submit"
+
                                                     class="btn
                                                 btn-sm
                                                 btn-outline-primary
@@ -907,6 +921,10 @@
                                     gap-2">
 
 
+                                    @if (Model.IsPlayerHpPrivate(combatant))
+                                    {
+                                        <span class="badge text-bg-secondary">HP private to player</span>
+                                    }
                                     @if (combatant.CurrentHp.HasValue)
                                     {
                                         @* Quick HP Controls *@

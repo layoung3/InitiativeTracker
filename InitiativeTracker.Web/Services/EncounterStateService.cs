@@ -343,7 +343,8 @@ public class EncounterStateService
         Guid characterId,
         bool isHiddenFromPublic = false,
         bool isHpHiddenFromPublic = false,
-        Guid? submittingPlayerProfileId = null)
+        Guid? submittingPlayerProfileId = null,
+        int initialInitiative = 0)
     {
         lock (_lock)
         {
@@ -384,7 +385,7 @@ public class EncounterStateService
                         character.Name,
 
                         Initiative =
-                        0,
+                        initialInitiative,
 
                         CurrentHp =
                         character.CurrentHp,
@@ -479,6 +480,12 @@ public class EncounterStateService
                     playerProfileId));
     }
 
+    public void UpdateCombatantNameAndInitiative(Guid combatantId, string name, int initiative)
+    {
+        ExecuteMutation(() =>
+            CurrentEncounter.UpdateCombatantNameAndInitiative(combatantId, name, initiative));
+    }
+
     public void UpdateCombatant(
         Guid combatantId,
         string name,
@@ -550,6 +557,39 @@ public class EncounterStateService
         });
     }
 
+    // A server-side snapshot for the DM UI; never render real HP of
+    // player-owned private characters into HTML or form values.
+    public Encounter GetDmVisibleEncounter()
+    {
+        lock (_lock)
+        {
+            var visible = Encounter.FromSnapshot(CurrentEncounter.CreateSnapshot());
+            var privateIds = _characterService.GetPrivateHpCharacterIds(
+                visible.Combatants.Where(c => c.PlayerCharacterId.HasValue)
+                    .Select(c => c.PlayerCharacterId!.Value));
+            foreach (var combatant in visible.Combatants)
+            {
+                if (combatant.PlayerCharacterId is Guid id && privateIds.Contains(id))
+                {
+                    combatant.CurrentHp = null;
+                    combatant.MaxHp = null;
+                    combatant.TemporaryHp = 0;
+                }
+            }
+            return visible;
+        }
+    }
+
+    public bool IsPlayerHpPrivateCombatant(Guid combatantId)
+    {
+        lock (_lock)
+        {
+            var id = CurrentEncounter.Combatants.SingleOrDefault(c => c.Id == combatantId)?.PlayerCharacterId;
+            return id is Guid characterId &&
+                _characterService.GetPrivateHpCharacterIds([characterId]).Contains(characterId);
+        }
+    }
+
     public EncounterDisplayState GetDisplayState()
     {
         lock (_lock)
@@ -570,6 +610,10 @@ public class EncounterStateService
                         .OrderByDescending(c => c.Initiative)
                         .ThenBy(c => c.SortOrder)
                         .ToList();
+
+            var privateHpIds = _characterService.GetPrivateHpCharacterIds(
+                orderedCombatants.Where(c => c.PlayerCharacterId.HasValue)
+                    .Select(c => c.PlayerCharacterId!.Value));
 
             var currentTurnNumber = 0;
 
@@ -601,7 +645,8 @@ public class EncounterStateService
                         {
                             var isPlayerControlled = c.AssignedPlayerProfileId.HasValue;
 
-                            var hideHp = c.IsHpHiddenFromPublic && !isPlayerControlled;
+                            var hideHp = (c.IsHpHiddenFromPublic && !isPlayerControlled) ||
+                                (c.PlayerCharacterId is Guid id && privateHpIds.Contains(id));
 
                             return new CombatantDisplayState
                             {

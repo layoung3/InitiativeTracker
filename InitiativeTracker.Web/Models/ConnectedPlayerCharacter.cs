@@ -18,5 +18,7 @@ public class ConnectedPlayerCharacter
 
     public int MaxHp { get; set; }
 
+    public bool IsHpPrivate { get; set; }
+
     public bool AlreadyAdded { get; set; }
 }

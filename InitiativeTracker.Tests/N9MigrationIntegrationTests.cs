@@ -14,6 +14,7 @@ public sealed class N9MigrationIntegrationTests
 {
     private const string Previous = "20261006230924_AddHubIdentity";
     private const string Presentation = "20261031050702_AddPresentationAssets";
+    private const string Privacy = "20261205033000_AddPlayerHpPrivacy";
     private static InitiativeTrackerDbContext Database(string directory) => new(
         new DbContextOptionsBuilder<InitiativeTrackerDbContext>().UseSqlite($"Data Source={Path.Combine(directory,"initiative-tracker.db")};Pooling=False").Options);
     private static WebApplicationFactory<EncounterStateService> Application(string directory) =>
@@ -45,9 +46,19 @@ public sealed class N9MigrationIntegrationTests
                 db.AddRange(new ApplicationSettingsRecord{Id=1,HubId=hub,HubHostName="initiative-fixture"},
                     new GameSessionRecord{Id=1,SessionId=session,JoinCode="FIXTURE",DmPin="123456",PlayerJoinToken="fixture-player",DisplayToken="fixture-display",CreatedAtUtc=DateTime.UtcNow},
                     new PlayerProfile{Id=profile,Name="Checkpoint owner"},
-                    new PlayerCharacter{Id=character,PlayerProfileId=profile,Name="Checkpoint hero",CurrentHp=13,MaxHp=20},
                     new RegisteredDevice{Id=display,Name="Checkpoint display",IsTrusted=true,PairedAtUtc=DateTime.UtcNow});
                 db.SaveChanges();
+                // Seed using the *historical* schema, not today's EF entity:
+                // the new optional HP privacy column must not exist in 0.1.5.
+                db.Database.ExecuteSqlInterpolated($@"INSERT INTO PlayerCharacter
+                    (Id,PlayerProfileId,Name,Level,ProficiencyBonus,MovementSpeed,CurrentHp,MaxHp,TemporaryHp,ArmorClass,
+                     Inspiration,ExhaustionLevel,Strength,Dexterity,Constitution,Intelligence,Wisdom,Charisma,
+                     StrengthSaveProficient,DexteritySaveProficient,ConstitutionSaveProficient,
+                     IntelligenceSaveProficient,WisdomSaveProficient,CharismaSaveProficient,
+                     IsActive,CreatedAtUtc,UpdatedAtUtc)
+                     VALUES ({character},{profile},{"Checkpoint hero"},1,2,30,13,20,0,10,
+                             0,0,10,10,10,10,10,10,
+                             0,0,0,0,0,0,1,{DateTime.UtcNow},{DateTime.UtcNow})");
             }
             var keys=Path.Combine(checkpoint,"DataProtection-Keys"); Directory.CreateDirectory(keys);
             var protectedCheckpoint=DataProtectionProvider.Create(new DirectoryInfo(keys),options=>options.SetApplicationName("InitiativeTracker"))
@@ -58,9 +69,12 @@ public sealed class N9MigrationIntegrationTests
             {
                 using var client=app.CreateClient(); Assert.True((await client.GetAsync("/system/health")).IsSuccessStatusCode);
                 using var db=app.Services.GetRequiredService<IDbContextFactory<InitiativeTrackerDbContext>>().CreateDbContext();
-                Assert.Equal(Presentation,db.Database.GetAppliedMigrations().Last()); Assert.Empty(db.Database.GetPendingMigrations());
+                Assert.Equal(Privacy,db.Database.GetAppliedMigrations().Last()); Assert.Empty(db.Database.GetPendingMigrations());
                 Assert.Equal(hub,db.ApplicationSettings.Single().HubId); Assert.Equal(session,db.GameSessions.Single().SessionId);
-                Assert.Equal(13,db.PlayerCharacters.Single(x=>x.Id==character).CurrentHp); Assert.True(db.RegisteredDevices.Single(x=>x.Id==display).IsTrusted);
+                var upgraded = db.PlayerCharacters.Single(x => x.Id == character);
+                Assert.Equal(13, upgraded.CurrentHp);
+                Assert.False(upgraded.HideHpFromDmAndDisplay);
+                Assert.True(db.RegisteredDevices.Single(x=>x.Id==display).IsTrusted);
                 db.Add(new PresentationSettings{Id=1,ApplicationName="Migrated campaign",ShowApplicationLogo=true});
                 db.Add(new PresentationAsset{Scope="character",SubjectId=character,Kind="portrait",OwnerProfileId=profile,BlobId=blob,Length=image.Length,Width=80,Height=40}); db.SaveChanges();
                 File.WriteAllBytes(Path.Combine(working,"Media",blob.ToString("N")+".png"),image);
@@ -82,7 +96,12 @@ public sealed class N9MigrationIntegrationTests
             {
                 Assert.Equal(Previous,db.Database.GetAppliedMigrations().Last());
                 Assert.Equal(hub,db.ApplicationSettings.Single().HubId); Assert.Equal(session,db.GameSessions.Single().SessionId);
-                Assert.Equal(profile,db.PlayerCharacters.Single(x=>x.Id==character).PlayerProfileId);
+                // Read from the historical row without assuming EF's exact
+                // SQLite TEXT GUID normalization (upper/lower case).
+                var restoredProfile = db.Database.SqlQueryRaw<string>(
+                    "SELECT PlayerProfileId AS Value FROM PlayerCharacter").Single();
+                Assert.True(string.Equals(profile.ToString("D"), restoredProfile,
+                    StringComparison.OrdinalIgnoreCase));
                 Assert.True(db.RegisteredDevices.Single(x=>x.Id==display).IsTrusted);
                 using var command=db.Database.GetDbConnection().CreateCommand(); db.Database.OpenConnection();
                 command.CommandText="SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('PresentationAssets','PresentationSettings')";

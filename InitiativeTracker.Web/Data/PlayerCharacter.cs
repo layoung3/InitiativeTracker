@@ -24,6 +24,10 @@ public class PlayerCharacter
 
     public int TemporaryHp { get; set; }
 
+    // Opt-in per-character privacy. Defaults to sharing HP as before.
+    // Never exposes the owner's HP in DM pages or public display payloads.
+    public bool HideHpFromDmAndDisplay { get; set; }
+
     public int ArmorClass { get; set; } = 10;
 
     public bool Inspiration { get; set; }
