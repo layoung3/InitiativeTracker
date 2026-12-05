@@ -95,5 +95,13 @@ class RecoveryShellTests(unittest.TestCase):
             shell.read_console('begin-hotspot', '/does-not-exist')
 
 
+    def test_native_client_rejects_unknown_action_or_invalid_identity_before_connection(self):
+        for action, identity in (('other', None), ('begin-hotspot', 'unexpected'),
+                                 ('confirm-return', None), ('cancel-hotspot', 'not-a-uuid'),
+                                 ('begin-return', 'A2345678-1234-1234-1234-123456789ABC')):
+            with self.subTest(action=action), self.assertRaises(ValueError):
+                shell.console_request(action, identity, '/does-not-exist')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -1,8 +1,9 @@
 #!/usr/bin/python3 -I
 """Draft independent touchscreen Home/recovery shell; not a commissioned launcher.
 
-No privilege elevation, browser debugging API, web server, or network mutation.
-The selected native network broker is read-only in this prototype client.
+No privilege elevation, browser debugging API or web server.
+The default prototype is read-only; optional network controls use the separate
+restricted broker and are not commissioned by this source increment.
 """
 import argparse
 import fcntl
@@ -17,6 +18,7 @@ import struct
 import subprocess
 import threading
 import time
+import uuid
 
 HTTP_SETUP = 'http://127.0.0.1:5000/setup'
 CHECKER = '/usr/local/bin/initiativetracker-check-update'
@@ -84,9 +86,24 @@ class RecoverySession:
 
 
 def read_console(action, path=SOCKET, timeout=35):
-    """Root-peer, fixed, read-only protocol; no HTTP fallback or caller-supplied argv."""
+    """Keep the original read-only surface distinct from the opt-in menu."""
     if action not in ('status', 'list-saved'):
         raise ValueError('unsupported read-only request')
+    return console_request(action, None, path, timeout)
+
+
+def console_request(action, identity, path=SOCKET, timeout=None):
+    """Fixed native broker protocol; no HTTP fallback or caller-supplied argv."""
+    if action in ('status', 'list-saved', 'begin-hotspot'):
+        if identity is not None:
+            raise ValueError('unexpected identity')
+    elif action in ('begin-return', 'confirm-hotspot', 'confirm-return', 'cancel-hotspot', 'cancel-return'):
+        if not isinstance(identity, str) or str(uuid.UUID(identity)) != identity:
+            raise ValueError('invalid identity')
+    else:
+        raise ValueError('unsupported network request')
+    if timeout is None:
+        timeout = 35 if action in ('status', 'list-saved') else 125
     deadline = time.monotonic() + timeout
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
         conn.settimeout(timeout)
@@ -94,7 +111,7 @@ def read_console(action, path=SOCKET, timeout=35):
         _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
         if uid != 0:
             raise PermissionError('untrusted recovery broker')
-        conn.sendall((json.dumps({'action': action, 'uuid': None}) + '\n').encode())
+        conn.sendall((json.dumps({'action': action, 'uuid': identity}) + '\n').encode())
         data = bytearray()
         while b'\n' not in data:
             remaining = deadline - time.monotonic()
@@ -140,7 +157,7 @@ def start_child(argv):
     return subprocess.Popen(argv, start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def run_panel(settings, home):
+def run_panel(settings, home, native_controls=False):
     # Optional, separately reviewed Debian desktop dependency; no install here.
     import gi
     gi.require_version('Gtk', '3.0')
@@ -190,6 +207,7 @@ def run_panel(settings, home):
     requests = queue.Queue(maxsize=1)
     finished = threading.Event()
     network_busy = threading.Event()
+    lifecycle_lock = threading.Lock()
     def enqueue(action):
         try:
             requests.put_nowait(action)
@@ -205,7 +223,25 @@ def run_panel(settings, home):
             if not network_busy.is_set():
                 network_busy.set()
                 threading.Thread(target=read_network, name='network-readout', daemon=True).start()
-    network_button.connect('clicked', network)
+    if native_controls:
+        menu_path = Path(__file__).with_name('physical_network_menu.py')
+        spec = importlib.util.spec_from_file_location('it_network_menu', menu_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        menu = module.NetworkMenu(console_request)
+        def apply(snapshot, choice):
+            # Serialize mutation with the browser/update lifecycle. Never initiate
+            # a network switch while the owned update checker is active.
+            with lifecycle_lock:
+                if session.updater is not None and session.updater.poll() is None:
+                    raise module.MenuError('Finish the update prompt before changing networks.')
+                if finished.is_set():
+                    raise module.MenuError('Recovery shell is closing.')
+                return menu.apply(snapshot, choice)
+        network_button.set_label('Network')
+        module.attach(Gtk, GLib, box, network_button, menu, apply, finished)
+    else:
+        network_button.connect('clicked', network)
     def update_label(label, text):
         if not finished.is_set():
             label.set_text(text)
@@ -220,7 +256,8 @@ def run_panel(settings, home):
             action = None
             while not finished.is_set():
                 try:
-                    result = session.step(home=action == 'home')
+                    with lifecycle_lock:
+                        result = session.step(home=action == 'home')
                     GLib.idle_add(update_label, message, result)
                 except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
                     GLib.idle_add(update_label, message, 'Recovery failed; use Home to retry.')
@@ -246,6 +283,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('config', type=Path)
     parser.add_argument('--prototype', action='store_true', required=True)
+    parser.add_argument('--prototype-network-controls', action='store_true')
     args = parser.parse_args()
     if os.geteuid() < 1000:
         raise SystemExit('Run only as the commissioned ordinary desktop user.')
@@ -270,7 +308,7 @@ def main():
     state.mkdir(mode=0o700, parents=True, exist_ok=True)
     with (state / 'kiosk.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        run_panel(settings, home)
+        run_panel(settings, home, args.prototype_network_controls)
 
 
 if __name__ == '__main__':

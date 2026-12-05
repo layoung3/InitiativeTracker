@@ -190,3 +190,30 @@ qualification, not a commissioned native broker or deployable Pi update.
 The desktop shell still exposes only Home and read-only status; native action
 buttons, credential entry, socket/unit provisioning, disconnected recovery,
 component upgrade/rollback and actual touchscreen qualification remain open.
+
+## Third increment — native touchscreen transition menu
+
+Owner WSL qualification of the preceding exact commit
+`e9f6068bfaee1e085f2ff2b19cedd8788d754952`: all 211 network tests and all
+six recovery-shell lifecycle tests passed (Python 3.14.4; .NET SDK 10.0.115).
+The recovery failure printed by the cancellation test is an expected mock.
+
+The optional native menu displays the active network, pending transition
+state and confirmation deadline. It allows selecting saved Wi-Fi by UUID,
+requesting a hotspot switch, and confirming or cancelling an identified
+pending transition. An operator must explicitly review and apply an operation.
+The menu re-reads state before sending a command, refuses changed selections
+and does not automatically repeat an unacknowledged operation. The controller
+remains responsible for deadline enforcement and authoritative identity
+validation. The shell retains the default read-only prototype; native controls
+require the separate prototype flag and a separately commissioned broker.
+Mutation is serialized with the owned browser/update lifecycle and refused
+while its update checker is running.
+
+Seven isolated menu tests and seven shell tests passed in the development
+container; all four tested file hashes are verified against their Git blobs.
+GTK/Wayland rendering, physical touch, real broker access, and service and
+component installation are not qualified by these tests. No production service
+or network was modified. Disconnected recovery, Wi-Fi credential entry, guarded
+broker and desktop provisioning, actual hardware acceptance, and subsequent
+portable HTTPS/player onboarding remain open. Keep the PR draft.
