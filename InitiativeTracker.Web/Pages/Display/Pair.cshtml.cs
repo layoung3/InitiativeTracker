@@ -53,7 +53,7 @@ public class PairModel : PageModel
 
         PairingRequest = GetOrCreateRequest();
 
-        if (_secureOrigin.TrustedRequest(HttpContext) && !_secureOrigin.Physical(HttpContext))
+        if (PairingRequest.Status == "Pending" && _secureOrigin.TrustedRequest(HttpContext) && !_secureOrigin.Physical(HttpContext))
         {
             var browser = Infrastructure.SecureAccess.Browser(HttpContext, create: true);
             if (browser is not null)
@@ -126,18 +126,21 @@ public class PairModel : PageModel
         {
             // A stolen pairing-request cookie cannot consume another
             // browser's explicit DM preapproval.
-            var boundReference = _access.DisplayPairingReference(request.Id);
-            if (_secureOrigin.TrustedRequest(HttpContext) &&
-                boundReference is not null &&
-                (Infrastructure.SecureAccess.Browser(HttpContext) is not { } requester ||
-                 requester[..32] != boundReference))
+            var trusted = _secureOrigin.TrustedRequest(HttpContext);
+            var browser = trusted ? Infrastructure.SecureAccess.Browser(HttpContext) : null;
+            if (!_access.DisplayPairingAllowsClaim(request.Id, browser, trusted ? _secureOrigin.Origin : null))
                 return StatusCode(403);
 
-            if (_secureOrigin.TrustedRequest(HttpContext) &&
-                Infrastructure.SecureAccess.Browser(HttpContext) is { } browser)
+            if (trusted && browser is not null)
             {
-                var approved = _access.FinishApprovedDisplayPairing(
-                    request.Id, browser, _secureOrigin.Origin, request.ApprovedDeviceId.Value);
+                (SecureGrant Grant, bool RememberRequested)? approved;
+                try
+                {
+                    approved = _access.FinishApprovedDisplayPairing(
+                        request.Id, browser, _secureOrigin.Origin, request.ApprovedDeviceId.Value);
+                }
+                catch (SecureAccessDenied) { return StatusCode(403); }
+                catch (SecureAccessUnavailable) { return StatusCode(503); }
                 if (approved is { } result)
                 {
                     await Infrastructure.SecureAccess.SignIn(HttpContext, result.Grant);

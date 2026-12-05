@@ -189,7 +189,7 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
     // and carry only the hash of the already-issued host-only secure browser cookie.
     // There is no persistent authorization until the exact display redeems it.
     private sealed record PairedDisplayIntent(Guid Id, string Browser, string Origin, Guid Session,
-        DateTimeOffset Expires, bool RememberRequested = false, Guid? Approver = null, int ApproverGeneration = 0);
+        DateTimeOffset Expires, bool RememberRequested = false, Guid? Approver = null, int ApproverGeneration = 0, bool Consumed = false);
     private readonly Dictionary<Guid, PairedDisplayIntent> displayPairings = [];
     private readonly Dictionary<string, (DateTimeOffset Start, int Count)> rates = [];
     private bool failed;
@@ -318,6 +318,18 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
         }
     }
 
+    // Keep the full browser binding until expiry, including during redemption.
+    // A copied pairing cookie on a legacy origin cannot enter the fallback.
+    public bool DisplayPairingAllowsClaim(Guid id, string? browser, string? origin)
+    {
+        lock (gate)
+        {
+            Cleanup();
+            return !displayPairings.TryGetValue(id, out var record) ||
+                (!record.Consumed && record.Browser == browser && record.Origin == origin);
+        }
+    }
+
     public bool DisplayPairingRemembered(Guid id, string browser, string origin)
     {
         lock (gate)
@@ -369,8 +381,10 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
         lock (gate)
         {
             Cleanup();
-            if (!displayPairings.TryGetValue(id, out var record) || record.Browser != browser ||
-                record.Origin != origin || record.Session != session.CurrentSession.SessionId ||
+            if (!displayPairings.TryGetValue(id, out var record)) return null;
+            if (record.Consumed || record.Browser != browser || record.Origin != origin)
+                throw new SecureAccessDenied();
+            if (record.Session != session.CurrentSession.SessionId ||
                 record.Approver is not Guid approverId)
                 return null;
             var state = Read() ?? throw new SecureAccessUnavailable();
@@ -387,9 +401,9 @@ public sealed class SecureAccessService(SecureGrantPersistence persistence, IDbC
             if (identity is null || identity.Role != "Display" || identity.Display != deviceId ||
                 identity.Session != record.Session || !StillMatches(identity))
                 return null;
-            // Consume before durable grant issuance. If the write fails, a
-            // repeat poll cannot reuse the old preapproval.
-            displayPairings.Remove(id);
+            // Consume before durable grant issuance, but retain the binding
+            // until expiry so concurrent polls cannot enter legacy fallback.
+            displayPairings[id] = record with { Consumed = true };
             var request = new SecureEnrollment(Guid.NewGuid(), browser[..32], "enroll-display",
                 identity, browser, origin, Now.AddMinutes(5), "");
             var grant = Issue(state, request);

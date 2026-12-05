@@ -52,6 +52,13 @@ public sealed class DisplaySingleDmApprovalWebTests
             ("id", requestId.ToString()));
         Assert.Equal(HttpStatusCode.Redirect, dmDecision.StatusCode);
 
+        using var legacy = host.Client(http: true);
+        legacy.Cookies["InitiativeTracker.PairingRequest"] = display.Cookies["InitiativeTracker.PairingRequest"];
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await legacy.Send("/display/pair?handler=Status")).StatusCode);
+        using (var db = host.Factory.CreateDbContext())
+            Assert.Equal("Approved", db.DevicePairingRequests.Single().Status);
+
         var stolenStatus = await impostor.Send("/display/pair?handler=Status");
         Assert.Equal(HttpStatusCode.Forbidden, stolenStatus.StatusCode);
         Assert.Equal(HttpStatusCode.Redirect, (await impostor.Send("/display")).StatusCode);
@@ -71,6 +78,12 @@ public sealed class DisplaySingleDmApprovalWebTests
         Assert.Equal(display.Browser, grant.Browser);
         Assert.Single(host.Access.Remembered(grant));
         Assert.DoesNotContain(host.Access.PhysicalRequests(), x => x.Purpose == "enroll-display");
+
+        // The consumed binding remains until expiry: a concurrent poll cannot
+        // fall back to ordinary pairing while the registry claim is completing.
+        Assert.False(host.Access.DisplayPairingAllowsClaim(requestId, display.Browser, Origin));
+        Assert.False(host.Access.DisplayPairingAllowsClaim(requestId, impostor.Browser, Origin));
+        Assert.False(host.Access.DisplayPairingAllowsClaim(requestId, null, null));
 
         // A second browser with the same pairing cookie cannot redeem again.
         var replay = await impostor.Send("/display/pair?handler=Status");
