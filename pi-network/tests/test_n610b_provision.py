@@ -22,22 +22,7 @@ class ProvisionTests(unittest.TestCase):
         keyfile = prov.create_keyfile(name, password, ident)
         self.assertEqual(bytes(int(x) for x in keyfile['wifi']['ssid'].split(';') if x), name.encode())
         self.assertEqual(keyfile['wifi-security']['psk'], r'\sleading\\path\strailing\s')
-        self.assertRegex(keyfile['connection']['id'], r'^[A-Za-z0-9_.:-]{1,80}
-        for value in ({'ssid':'x', 'password':'short'}, {'ssid':'', 'password':'password00'}, {'ssid':'hey\nX', 'password':'password00'}, {'ssid':'x', 'password':'password00', 'extra':1}):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError): prov.validate(value)
-    def test_socket_action(self):
-        import json
-        request=json.dumps({'action':'provision-wifi','uuid':{'ssid':'Example','password':'password00'}}).encode()
-        cmd=broker.parse_request(request)
-        self.assertTrue(cmd[0].endswith('initiativetracker-wifi-provision'))
-    def test_socket_rejects_bad_payload(self):
-        import json
-        with self.assertRaises(ValueError):
-            broker.parse_request(json.dumps({'action':'provision-wifi','uuid':'secret'}).encode())
-
-if __name__=='__main__': unittest.main()
-)
+        self.assertRegex(keyfile['connection']['id'], r'^[A-Za-z0-9_.:-]{1,80}\Z')
         self.assertEqual(keyfile['connection']['autoconnect'], 'false')
         self.assertEqual(keyfile['connection']['uuid'], ident)
         self.assertNotEqual(keyfile['connection']['id'], name)
