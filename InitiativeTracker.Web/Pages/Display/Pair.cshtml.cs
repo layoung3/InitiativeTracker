@@ -53,7 +53,7 @@ public class PairModel : PageModel
 
         PairingRequest = GetOrCreateRequest();
 
-        if (_secureOrigin.TrustedRequest(HttpContext))
+        if (_secureOrigin.TrustedRequest(HttpContext) && !_secureOrigin.Physical(HttpContext))
         {
             var browser = Infrastructure.SecureAccess.Browser(HttpContext, create: true);
             if (browser is not null)
@@ -124,6 +124,15 @@ public class PairModel : PageModel
                 "Approved" &&
             request.ApprovedDeviceId.HasValue)
         {
+            // A stolen pairing-request cookie cannot consume another
+            // browser's explicit DM preapproval.
+            var boundReference = _access.DisplayPairingReference(request.Id);
+            if (_secureOrigin.TrustedRequest(HttpContext) &&
+                boundReference is not null &&
+                (Infrastructure.SecureAccess.Browser(HttpContext) is not { } requester ||
+                 requester[..32] != boundReference))
+                return StatusCode(403);
+
             if (_secureOrigin.TrustedRequest(HttpContext) &&
                 Infrastructure.SecureAccess.Browser(HttpContext) is { } browser)
             {
@@ -195,7 +204,6 @@ public class PairModel : PageModel
 
     public IActionResult OnPostRestart()
     {
-        if (TryGetRequestId(out var requestId)) _access.CancelDisplayPairing(requestId);
         Response.Cookies.Delete(
             PairingCookie);
 
