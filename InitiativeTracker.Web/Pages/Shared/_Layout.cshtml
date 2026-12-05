@@ -1,5 +1,6 @@
 @inject InitiativeTracker.Web.Services.BrandingService Branding
 @inject InitiativeTracker.Web.Infrastructure.ITrustedBrowserOrigin SecureOrigin
+@inject InitiativeTracker.Web.Services.IPhysicalHubNetworkRecovery PhysicalRecovery
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -29,6 +30,7 @@
 <body data-media-live="@User.Identity?.IsAuthenticated.ToString().ToLowerInvariant()">
     @* Kiosk-only escape hatch. Setup itself stays loopback restricted. *@
     @if (InitiativeTracker.Web.Services.PhysicalHubPageAccess.CanRead(Context, SecureOrigin) &&
+         (!User.IsInRole("DM") || (PhysicalRecovery.Enabled && InitiativeTracker.Web.Services.PhysicalHubPageAccess.CanManage(Context, SecureOrigin))) &&
          !Context.Request.Path.StartsWithSegments("/setup"))
     {
         <nav class="position-fixed bottom-0 end-0 m-3" style="z-index: 1050;" aria-label="Physical hub navigation">

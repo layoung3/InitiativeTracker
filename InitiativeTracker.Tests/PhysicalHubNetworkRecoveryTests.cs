@@ -145,4 +145,25 @@ public sealed class PhysicalHubNetworkRecoveryTests
         Assert.Single(recovery.Calls);
         host.DeleteOnDispose();
     }
+
+    [LinuxFact("Physical network navigation integration uses the Linux HTTPS fixture.")]
+    public async Task LocalDmGetsHomeShortcutOnlyWhenPhysicalRecoveryIsEnabled()
+    {
+        var recovery = new Recovery { Enabled = false };
+        using var host = Create(recovery);
+        using var screen = host.Client(physical: true);
+        await screen.Bootstrap();
+        var html = await (await screen.Send("/dm")).Content.ReadAsStringAsync();
+        Assert.DoesNotContain("title=\"Return to hub setup\"", html);
+        recovery.Enabled = true;
+        html = await (await screen.Send("/dm")).Content.ReadAsStringAsync();
+        Assert.Contains("title=\"Return to hub setup\"", html);
+
+        using var remote = host.Client();
+        await remote.Bootstrap();
+        html = await (await remote.Send("/dm")).Content.ReadAsStringAsync();
+        Assert.DoesNotContain("title=\"Return to hub setup\"", html);
+        Assert.Empty(recovery.Calls);
+        host.DeleteOnDispose();
+    }
 }

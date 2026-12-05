@@ -100,3 +100,62 @@ permission change has been commissioned.
 `pi-network/physical_console_recovery.py` is a separate socket-activated candidate. It is intentionally not installed, invoked, or enabled by any production recipe. Its protocol admits only the explicit root-owned selected desktop UID, rejects the application service UID, and accepts bounded, fixed controller actions. Status and saved profile listing are read-only; confirmation distinguishes an expired return rollback from an actual confirmation. Six isolated Python tests passed under root and an ordinary Linux account, including actual local Unix socket peer credentials. Controller calls are mocked; no physical networking was exercised. The proof of concept does not yet supply the native touchscreen menu, socket/unit provisioning, full policy-path tests, cross-controller atomic transition locking, exact transition identity binding for confirmation/cancellation, or credential entry. These remain mandatory before enabling native authority. Do not install the proof of concept in its present form.
 
 Local environment: Python 3.13.5. .NET SDK absent and direct GitHub checkout unavailable due DNS/network restriction. C# tests are authored but not locally executed. Existing CI may qualify software independently; retain exact-head results and all hardware gates.
+
+## Continuation: draft compatibility and independent Home shell
+
+The first draft compiled in CI. Installer, Windows and documentation workflows
+passed. Linux integrated application and HTTPS foundation suites each reported
+291 passed, 3 skipped, 1 failed (the existing local-DM navigation expectation).
+The actual private-443 kernel smoke passed, but the browser suite reported
+16/17 passing: the read-only network screen's original navigation label,
+heading and single Home link must remain compatible when controls are disabled.
+
+This continuation retains the old default navigation contract and adds a
+separate enabled/disabled local-versus-remote DM regression test. The new
+physical Home shortcut for DM is gated by the explicitly enabled recovery
+service and real physical HTTPS, not the DM role alone.
+
+The existing restricted bridge now requires an explicit controller confirmation
+marker, rather than only a successful subprocess exit. In particular, an expired
+saved-Wi-Fi return may roll back and exit zero; that must never be reported as
+confirmation. No controller commands, gates, socket permissions or root
+authority have been expanded by this change.
+
+The source-only `scripts/installation/physical_recovery_shell.py` prototype
+owns its browser process and exposes a native Wayland overlay Home/Recover
+button, including when the browser is on an error page. The GTK3 layer-shell
+surface is a candidate for the existing Labwc desktop, not a verified Pi UI.
+It uses existing trusted local readiness probes and the same Chromium profile.
+It runs the existing updater check once before the first browser, never
+interrupts the updater for a Home request, tolerates short probe failures,
+and can recover from sustained app or TLS failure without a certificate bypass.
+The separate native status reader is read-only, uses a fixed Unix socket with
+root peer validation, and cannot submit network mutations. It does not depend
+on Kestrel, DNS, a web URL or browser scripts. The socket has NOT been installed
+or commissioned; status gracefully reports unavailable until that work exists.
+
+Optional prototype dependency to review: Debian 13 python3-gi, GTK3 and
+gir1.2-gtklayershell-0.1 (Debian package documentation:
+https://packages.debian.org/trixie/gir1.2-gtklayershell-0.1).
+Do not install dependencies or replace live autostart from this draft. The
+prototype requires an ordinary desktop account and explicit prototype flag.
+It must not run alongside the old direct launcher. The actual touchscreen
+overlay geometry, keyboard input, lifecycle on desktop logout, updater crash
+recovery, process ownership after restart, and dependency availability remain
+unqualified. A later guarded component migration must verify and replace only
+approved exact files and preserve rollback receipts and browser profile.
+
+Local disposable verification (Python 3.13.5): all six new recovery-shell
+lifecycle tests and all five web bridge tests pass. Git blob hashes match the
+locally tested four files. These are mocked process/controller tests, not a
+native compositor, socket-server commissioning or physical network test.
+The .NET SDK and direct checkout remain unavailable locally; use existing
+exact-head CI for the application and browser qualification. Retain prior
+failure evidence; do not weaken the default regression tests.
+
+Still required for R2A: complete independent console broker deployment design
+and tests, cross-controller transition locking and identity-bound confirm/cancel,
+credential-entry and disconnected/saved-network recovery, native touch and
+compositor integration, guarded existing-hub migration and rollback. The new
+web controls remain disabled by default and the native prototype remains
+uncommissioned. No R2B/R2C release or live update is authorized.

@@ -6,7 +6,7 @@
 <div class="container py-3" style="max-width:760px">
     <header class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
-            <h1 class="h3 mb-1">Hub network</h1>
+            <h1 class="h3 mb-1">@(Model.CommandsEnabled ? "Hub network" : "Hub network status")</h1>
             <p class="text-body-secondary mb-0">@(Model.CommandsEnabled ? "Manage the connection from the physical hub." : "Read-only information on the physical hub.")</p>
         </div>
         <a href="/setup" class="btn btn-lg btn-primary" style="min-height:48px">Back to Hub Setup</a>
@@ -69,5 +69,4 @@
     {
         <p class="small text-body-secondary">Network controls require the trusted HTTPS physical screen and explicitly enabled physical network management. This read-only page never initiates a scan or changes the active connection.</p>
     }
-    <a href="/setup" class="btn btn-outline-secondary" style="min-height:48px">Back to Hub Setup</a>
 </div>

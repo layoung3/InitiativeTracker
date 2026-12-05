@@ -34,6 +34,12 @@ def execute(action, uuid=''):
     p=subprocess.run(cmd,text=True,capture_output=True,timeout=15 if action!='confirm-return' else 35)
     if p.returncode:
         raise RuntimeError('Privileged operation rejected: '+(p.stderr or p.stdout).strip()[:400])
+    # An expired return can restore the hotspot and exit successfully. That
+    # is recovery, not confirmation of the requested saved network.
+    expected = {'confirm-return': 'RETURN_ACTION=CONFIRMED',
+                'confirm-hotspot': 'EXECUTED_ACTION=CONFIRMED'}.get(action)
+    if expected and p.stdout.splitlines().count(expected) != 1:
+        raise RuntimeError('Controller did not confirm the transition; refresh status')
     print(p.stdout.strip() or 'REQUEST_ACCEPTED')
 
 if __name__=='__main__':
