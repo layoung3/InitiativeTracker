@@ -30,19 +30,22 @@ public sealed class N9MigrationIntegrationTests
         }
     }
 
-    [Fact]
-    public async Task ActualFirstStartMigratesStopped015CheckpointAndCoherentRestoreDoesNotRunDown()
+    [Theory]
+    [InlineData(Previous)]
+    [InlineData(Presentation)]
+    public async Task ActualFirstStartMigratesStoppedCheckpointAndCoherentRestoreDoesNotRunDown(string previousMigration)
     {
         var root=Path.Combine(Path.GetTempPath(),"n9-migration-"+Guid.NewGuid());
         var checkpoint=Path.Combine(root,"checkpoint"); var working=Path.Combine(root,"working"); var restored=Path.Combine(root,"restored");
         Directory.CreateDirectory(checkpoint);
         var hub=Guid.NewGuid(); var session=Guid.NewGuid(); var profile=Guid.NewGuid(); var character=Guid.NewGuid(); var display=Guid.NewGuid();
+        var image=N9MediaTests.Raster(); var blob=Guid.NewGuid();
         try
         {
             using(var db=Database(checkpoint))
             {
-                db.GetService<IMigrator>().Migrate(Previous);
-                Assert.Equal(Previous,db.Database.GetAppliedMigrations().Last());
+                db.GetService<IMigrator>().Migrate(previousMigration);
+                Assert.Equal(previousMigration,db.Database.GetAppliedMigrations().Last());
                 db.AddRange(new ApplicationSettingsRecord{Id=1,HubId=hub,HubHostName="initiative-fixture"},
                     new GameSessionRecord{Id=1,SessionId=session,JoinCode="FIXTURE",DmPin="123456",PlayerJoinToken="fixture-player",DisplayToken="fixture-display",CreatedAtUtc=DateTime.UtcNow},
                     new PlayerProfile{Id=profile,Name="Checkpoint owner"},
@@ -59,12 +62,20 @@ public sealed class N9MigrationIntegrationTests
                      VALUES ({character},{profile},{"Checkpoint hero"},1,2,30,13,20,0,10,
                              0,0,10,10,10,10,10,10,
                              0,0,0,0,0,0,1,{DateTime.UtcNow},{DateTime.UtcNow})");
+                if(previousMigration == Presentation)
+                {
+                    db.Add(new PresentationSettings{Id=1,ApplicationName="Migrated campaign",ShowApplicationLogo=true});
+                    db.Add(new PresentationAsset{Scope="character",SubjectId=character,Kind="portrait",OwnerProfileId=profile,BlobId=blob,Length=image.Length,Width=80,Height=40}); db.SaveChanges();
+                    var mediaDirectory=Path.Combine(checkpoint,"Media");
+                    if(OperatingSystem.IsWindows()) Directory.CreateDirectory(mediaDirectory);
+                    else Directory.CreateDirectory(mediaDirectory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+                    File.WriteAllBytes(Path.Combine(checkpoint,"Media",blob.ToString("N")+".png"),image);
+                }
             }
             var keys=Path.Combine(checkpoint,"DataProtection-Keys"); Directory.CreateDirectory(keys);
             var protectedCheckpoint=DataProtectionProvider.Create(new DirectoryInfo(keys),options=>options.SetApplicationName("InitiativeTracker"))
                 .CreateProtector("n9-checkpoint").Protect("same checkpoint keys");
             CopyStoppedCheckpoint(checkpoint,working);
-            var image=N9MediaTests.Raster(); var blob=Guid.NewGuid();
             using(var app=Application(working))
             {
                 using var client=app.CreateClient(); Assert.True((await client.GetAsync("/system/health")).IsSuccessStatusCode);
@@ -75,15 +86,27 @@ public sealed class N9MigrationIntegrationTests
                 Assert.Equal(13, upgraded.CurrentHp);
                 Assert.False(upgraded.HideHpFromDmAndDisplay);
                 Assert.True(db.RegisteredDevices.Single(x=>x.Id==display).IsTrusted);
-                db.Add(new PresentationSettings{Id=1,ApplicationName="Migrated campaign",ShowApplicationLogo=true});
-                db.Add(new PresentationAsset{Scope="character",SubjectId=character,Kind="portrait",OwnerProfileId=profile,BlobId=blob,Length=image.Length,Width=80,Height=40}); db.SaveChanges();
-                File.WriteAllBytes(Path.Combine(working,"Media",blob.ToString("N")+".png"),image);
+                if(previousMigration == Presentation)
+                {
+                    Assert.Equal("Migrated campaign",db.PresentationSettings.Single().ApplicationName);
+                    Assert.Equal(image,app.Services.GetRequiredService<MediaStore>().Read("character",character,"portrait"));
+                }
+                else
+                {
+                    db.Add(new PresentationSettings{Id=1,ApplicationName="Migrated campaign",ShowApplicationLogo=true});
+                    db.Add(new PresentationAsset{Scope="character",SubjectId=character,Kind="portrait",OwnerProfileId=profile,BlobId=blob,Length=image.Length,Width=80,Height=40}); db.SaveChanges();
+                    File.WriteAllBytes(Path.Combine(working,"Media",blob.ToString("N")+".png"),image);
+                }
+                upgraded.HideHpFromDmAndDisplay = true;
+                db.SaveChanges();
             }
             using(var app=Application(working))
             {
                 using var client=app.CreateClient(); Assert.True((await client.GetAsync("/system/health")).IsSuccessStatusCode);
                 using var db=app.Services.GetRequiredService<IDbContextFactory<InitiativeTrackerDbContext>>().CreateDbContext();
                 Assert.Empty(db.Database.GetPendingMigrations()); Assert.Equal("Migrated campaign",db.PresentationSettings.Single().ApplicationName);
+                Assert.True(db.PlayerCharacters.Single(x=>x.Id==character).HideHpFromDmAndDisplay);
+                Assert.Equal(13,db.PlayerCharacters.Single(x=>x.Id==character).CurrentHp);
                 Assert.Equal(image,app.Services.GetRequiredService<MediaStore>().Read("character",character,"portrait"));
                 Assert.Equal("same checkpoint keys",DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(working,"DataProtection-Keys")),options=>options.SetApplicationName("InitiativeTracker"))
                     .CreateProtector("n9-checkpoint").Unprotect(protectedCheckpoint));
@@ -94,7 +117,7 @@ public sealed class N9MigrationIntegrationTests
             CopyStoppedCheckpoint(checkpoint,restored);
             using(var db=Database(restored))
             {
-                Assert.Equal(Previous,db.Database.GetAppliedMigrations().Last());
+                Assert.Equal(previousMigration,db.Database.GetAppliedMigrations().Last());
                 Assert.Equal(hub,db.ApplicationSettings.Single().HubId); Assert.Equal(session,db.GameSessions.Single().SessionId);
                 // Read from the historical row without assuming EF's exact
                 // SQLite TEXT GUID normalization (upper/lower case).
@@ -105,7 +128,16 @@ public sealed class N9MigrationIntegrationTests
                 Assert.True(db.RegisteredDevices.Single(x=>x.Id==display).IsTrusted);
                 using var command=db.Database.GetDbConnection().CreateCommand(); db.Database.OpenConnection();
                 command.CommandText="SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('PresentationAssets','PresentationSettings')";
+                Assert.Equal(previousMigration == Presentation ? 2L : 0L,command.ExecuteScalar());
+                command.CommandText="SELECT count(*) FROM pragma_table_info('PlayerCharacter') WHERE name='HideHpFromDmAndDisplay'";
                 Assert.Equal(0L,command.ExecuteScalar());
+                command.CommandText="SELECT CurrentHp FROM PlayerCharacter";
+                Assert.Equal(13L,command.ExecuteScalar());
+                if(previousMigration == Presentation)
+                {
+                    Assert.Equal("Migrated campaign",db.PresentationSettings.Single().ApplicationName);
+                    Assert.Equal(image,File.ReadAllBytes(Path.Combine(restored,"Media",blob.ToString("N")+".png")));
+                }
             }
             Assert.Equal("same checkpoint keys",DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(restored,"DataProtection-Keys")),options=>options.SetApplicationName("InitiativeTracker"))
                 .CreateProtector("n9-checkpoint").Unprotect(protectedCheckpoint));

@@ -71,6 +71,12 @@ def verified_hub_https(settings):
             result = json.load(response)
             if result.get('status') != 'healthy' or result.get('product') != 'InitiativeTracker':
                 return None
+            # Existing-hub provisioning pins the full, previously observed hub
+            # identity and rejects redirected health probes. Fresh installs
+            # without this optional field retain their existing behavior.
+            if 'hub_id' in settings and (result.get('hubId', '').lower() != settings['hub_id'] or
+                    response.geturl() != origin + '/system/health'):
+                return None
         return origin + '/setup'
     except (OSError, ValueError, KeyError, TypeError):
         return None

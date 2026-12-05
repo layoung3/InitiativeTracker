@@ -24,6 +24,15 @@ LOCK = '/run/lock/initiativetracker-updater.lock'
 NAMES = ('initiativetracker-install-update', 'initiativetracker-check-update', 'initiativetracker-hub-launch')
 
 
+# Exact previously shipped N9 launcher (master cfaff39595868c1b97e9e2314b8c67074e65952f).
+# Only the reviewed HTTPS-capable successor may accept this transition. No
+# arbitrary predecessor hashes, command-line overrides, or manifest widening.
+N9_LAUNCHER_TRANSITION = (
+    'eaa45101302625ac63da42f3da1e35e19798bae7f6aff9cd2fefdfce1335f67a',
+    '2f9e67527368d568adee1bccab9bc3b5ac101a8998e604989f2e318eb14983b9',
+)
+
+
 class UpgradeError(Exception):
     pass
 
@@ -165,7 +174,9 @@ class Components:
                 raise UpgradeError('Existing component ownership/mode differs from approved layout; inspect locally')
             if info['xattrs']:
                 raise UpgradeError('Component extended attributes/ACLs/capabilities require local review; no metadata will be discarded')
-            if info['sha256'] not in (candidates[name]['original_sha256'], candidates[name]['sha256']):
+            known_transition = (name == NAMES[2] and
+                                (info['sha256'], candidates[name]['sha256']) == N9_LAUNCHER_TRANSITION)
+            if not known_transition and info['sha256'] not in (candidates[name]['original_sha256'], candidates[name]['sha256']):
                 raise UpgradeError('Existing component hash is unrecognized; preserve and review before replacement')
             components[name] = {'path': path, 'before': info, 'data': data,
                                 'after_sha256': candidates[name]['sha256']}
