@@ -411,3 +411,30 @@ command script.
 No production changes, merge, deployment or version bump. R2A remains
 draft pending physical acceptance and review. R2B/R2C remain mandatory
 before the final portable release.
+
+## Hardware preflight compatibility correction
+
+Owner read-only inspection identified the installed 0.1.7 application and the
+exact historical network component set from c624fdbb84b741c08093456ca97074d61a17270b.
+The four core script bodies match the BASE versions except for the interpreter
+line. The installer now recognizes that exact four-file cohort via fixed
+(BASE manifest predecessor, historical installed predecessor) SHA-256 pairs.
+Mixed or unknown core versions remain refused. Rollback backs up and restores
+the actual installed bytes, not a reconstructed BASE copy.
+
+Include the existing boot fallback script in the reviewed inventory. The
+historical fallback lacks the shared controller locks; the BASE implementation
+already has those locks and is the candidate. Accept only its exact BASE or
+historical hash; do not change its timer cadence or enablement. This is a
+necessary compatibility correction, not an expansion to arbitrary network
+components. Verify its actual installed hash and the discovery helper before
+maintenance. Additional four fixture tests cover historical-set restoration,
+mixed core refusal, mismatch to reviewed manifest and independently known
+fallback generation. Exact-head qualification is still required.
+
+The desktop has GTK 3 and the Layer Shell library, but lacks the matching
+introspection binding. Package simulation showed only that one new package.
+The existing Labwc directory and startup file have group-write permissions,
+which the handoff deliberately refuses. Obtain separate owner approval before
+the narrowly scoped dependency/permission preparation. No production changes
+were performed. Hardware acceptance and R2B/R2C remain open.

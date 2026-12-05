@@ -28,11 +28,35 @@ CURRENT = '/opt/initiativetracker/current'
 EXPECTED_RELEASE = '/opt/initiativetracker/releases/0.1.7-linux-arm64'
 GUARDS = ('/etc/initiativetracker/updater.conf', '/etc/initiativetracker/appsettings.Production.json')
 LIMIT = 524288
+# Reviewed historical N6 component snapshot, c624fdbb84b741c08093456ca97074d61a17270b.
+# The four core bodies are identical to BASE except for the Python shebang.
+# The fallback additionally needs the BASE shared-lock implementation.
+CORE_PREDECESSORS = (
+    'initiativetracker-network-control', 'initiativetracker-network-return',
+    'initiativetracker-web-network-bridge', 'initiativetracker-wifi-provision',
+)
+# Exact (BASE manifest predecessor, historical installed predecessor) pairs.
+LEGACY_PREDECESSORS = {
+    'initiativetracker-network-control': (
+        'cb2c6bdaca7246520f91f33b72d646ed1fada6f341b18fa17f5011df49bf4418',
+        '6e2b616994c1ca11a364ce446301e7a85a26479f289f77e87b6874abc993d1fb'),
+    'initiativetracker-network-return': (
+        'cf3fd77d82071681e189f8bbed9af3ca1dad3ae8c8e1405992c1afe075e84f38',
+        'cd6395c4d488ba9d13cf45fe9fb6c5eff32f623abd5a70ffc5ff5ddfe2b55ef4'),
+    'initiativetracker-web-network-bridge': (
+        'a2df546bc846830a1a14ea44352bf8e62ff099f7573b0ed9f5b5ff42648ff4e0',
+        '7ce094f1334dbe2ae2f13b44e9ff9f86e0d5f5e82bf6b38fe5a8819eb1d26fc4'),
+    'initiativetracker-wifi-provision': (
+        '7a8b98334d4bb6b2aba806f4ff82589be7f83aea5b57345d3ad766f93f43ee84',
+        'fba1bfa9e83db94dadb010c7fb6ebe11ff188936b0a3858ba220a9182cb20fd8'),
+    'initiativetracker-boot-fallback': (
+        '37abde14ede00bf40f63c31c0671d373440c8d5c31cdf830f71ce8b60b425f5e',
+        '7f14f9a3a170e1bd99774daae29caa995a7d9cdb81687ffe24e6c8e44c7d9630'),
+}
 # name: (Git source, target, predecessor exists, installed mode)
 FILES = {
     name: ('pi-network/' + name, LIB + name, True, 0o755)
-    for name in ('initiativetracker-network-control', 'initiativetracker-network-return',
-                 'initiativetracker-web-network-bridge', 'initiativetracker-wifi-provision')
+    for name in (*CORE_PREDECESSORS, 'initiativetracker-boot-fallback')
 }
 FILES.update({
     'physical_console_recovery.py': ('pi-network/physical_console_recovery.py', LIB + 'physical_console_recovery.py', False, 0o755),
@@ -249,12 +273,19 @@ class Upgrade:
         for name, (_, _, data) in generated(self.uid).items():
             records[name] = (None, data)
         snapshots = {}
+        legacy_core = set()
         for name, (before, data) in records.items():
             path, mode = self.targets[name]
             old = self.read(self.path(path), mode, missing=True)
-            if (sha(old) if old is not None else None) != before:
-                raise UpgradeError('Unrecognized installed predecessor or existing new target: ' + name)
+            observed = sha(old) if old is not None else None
+            if observed != before:
+                if before is None or observed is None or LEGACY_PREDECESSORS.get(name) != (before, observed):
+                    raise UpgradeError('Unrecognized installed predecessor or existing new target: ' + name)
+                if name in CORE_PREDECESSORS:
+                    legacy_core.add(name)
             snapshots[name] = (old, data)
+        if legacy_core and legacy_core != set(CORE_PREDECESSORS):
+            raise UpgradeError('Mixed historical core component set; inspect before replacement')
         return m['candidate'], self.guards(), snapshots
 
     def inactive_units(self):

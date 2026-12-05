@@ -162,6 +162,54 @@ class UpgradeTests(unittest.TestCase):
             self.manager.rollback(directory)
         self.assertEqual(self.state(), before)
 
+
+    def test_historical_core_set_and_fallback_restore_exact_installed_bytes(self):
+        pairs = {}
+        for name in (*upgrade.CORE_PREDECESSORS, 'initiativetracker-boot-fallback'):
+            path, _ = self.manager.targets[name]
+            previous = self.initial[name]
+            old = ('historical ' + name).encode()
+            pairs[name] = (upgrade.sha(previous), upgrade.sha(old))
+            self.manager.path(path).write_bytes(old)
+            self.initial[name] = old
+        with patch.object(upgrade, 'LEGACY_PREDECESSORS', pairs):
+            directory = self.manager.apply(self.bundle, self.digest)
+            self.manager.rollback(directory)
+        self.assertEqual(self.state(), self.initial)
+
+    def test_mixed_historical_core_refused_before_any_replacement(self):
+        name = upgrade.CORE_PREDECESSORS[0]
+        path, _ = self.manager.targets[name]
+        old = b'historical fixture'
+        pair = (upgrade.sha(self.initial[name]), upgrade.sha(old))
+        self.manager.path(path).write_bytes(old)
+        with patch.object(upgrade, 'LEGACY_PREDECESSORS', {name: pair}):
+            with self.assertRaisesRegex(upgrade.UpgradeError, 'Mixed historical'):
+                self.manager.apply(self.bundle, self.digest)
+        self.assertFalse(self.manager.path(upgrade.BACKUPS).exists())
+
+    def test_historical_digest_requires_exact_reviewed_manifest_predecessor(self):
+        name = upgrade.CORE_PREDECESSORS[0]
+        path, _ = self.manager.targets[name]
+        old = b'historical fixture'
+        self.manager.path(path).write_bytes(old)
+        with patch.object(upgrade, 'LEGACY_PREDECESSORS', {name: ('0' * 64, upgrade.sha(old))}):
+            with self.assertRaisesRegex(upgrade.UpgradeError, 'Unrecognized installed'):
+                self.manager.apply(self.bundle, self.digest)
+        self.assertFalse(self.manager.path(upgrade.BACKUPS).exists())
+
+    def test_known_fallback_can_upgrade_independently_of_core_generation(self):
+        name = 'initiativetracker-boot-fallback'
+        path, _ = self.manager.targets[name]
+        old = b'historical fallback'
+        pair = (upgrade.sha(self.initial[name]), upgrade.sha(old))
+        self.manager.path(path).write_bytes(old)
+        self.initial[name] = old
+        with patch.object(upgrade, 'LEGACY_PREDECESSORS', {name: pair}):
+            directory = self.manager.apply(self.bundle, self.digest)
+            self.manager.rollback(directory)
+        self.assertEqual(self.state(), self.initial)
+
     def test_socket_and_policy_bind_only_selected_uid(self):
         values = upgrade.generated(1000)
         self.assertEqual(json.loads(values['console-policy'][2]), {'enabled': True, 'uid': 1000})
