@@ -184,7 +184,6 @@ ProtectSystem=strict
 ReadWritePaths=/var/lib/initiativetracker-network /etc/NetworkManager/system-connections
 RestrictAddressFamilies=AF_UNIX
 TimeoutStartSec=150s
-RuntimeMaxSec=150s
 '''.encode()
     return {'console-policy': (POLICY, 0o600, encoded({'enabled': True, 'uid': uid})),
             'console-socket': (UNIT + '.socket', 0o644, socket_unit),

@@ -4,8 +4,9 @@ import json
 import os
 from pathlib import Path
 import socket
+import struct
 import unittest
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 spec = importlib.util.spec_from_file_location('console', Path(__file__).resolve().parents[1] / 'physical_console_recovery.py')
 console = importlib.util.module_from_spec(spec)
@@ -160,6 +161,49 @@ class ConsoleTests(unittest.TestCase):
             with left, right:
                 right.sendall(b'{"action":"status","uuid":null}\n')
                 self.assertTrue(console.handle(left, os.getuid(), runner)['ok'])
+
+
+    def test_resident_listener_serves_24_requests_with_one_activation(self):
+        runner = self.runner()
+        server = Mock()
+        policy = Mock(return_value=1000)
+        clients = [MagicMock() for _ in range(24)]
+        for client in clients:
+            client.getsockopt.return_value = struct.pack('3i', 123, 1000, 1000)
+            client.recv.return_value = b'{"action":"status","uuid":null}\n'
+        server.accept.side_effect = [(client, None) for client in clients] + [KeyboardInterrupt()]
+        with self.assertRaises(KeyboardInterrupt):
+            console.serve(server, policy, runner)
+        self.assertEqual(policy.call_count, 24)
+        self.assertEqual(server.accept.call_count, 25)
+        for client in clients:
+            reply = json.loads(client.sendall.call_args.args[0])
+            self.assertIs(reply['ok'], True)
+            self.assertEqual(reply['active'], 'Fixture Wi-Fi')
+            client.__exit__.assert_called_once()
+        self.assertEqual(runner.call_count, 48)
+
+    def test_resident_listener_survives_denial_invalid_input_and_disconnect(self):
+        runner = self.runner()
+        server = Mock()
+        policy = Mock(side_effect=[PermissionError('fixture policy revoked'), 1000, 1000, 1000, 1000])
+        clients = [MagicMock() for _ in range(5)]
+        for client in clients:
+            client.getsockopt.return_value = struct.pack('3i', 123, 1000, 1000)
+            client.recv.return_value = b'{"action":"status","uuid":null}\n'
+        clients[1].getsockopt.return_value = struct.pack('3i', 123, 1001, 1001)
+        clients[2].recv.return_value = b'not JSON\n'
+        clients[3].sendall.side_effect = BrokenPipeError('fixture disconnect')
+        server.accept.side_effect = [(client, None) for client in clients] + [KeyboardInterrupt()]
+        with self.assertRaises(KeyboardInterrupt):
+            console.serve(server, policy, runner)
+        self.assertEqual(policy.call_count, 5)
+        for client in clients[:3]:
+            self.assertEqual(json.loads(client.sendall.call_args.args[0]), {'ok': False})
+        self.assertIs(json.loads(clients[-1].sendall.call_args.args[0])['ok'], True)
+        self.assertEqual(runner.call_count, 4)
+        for client in clients:
+            client.__exit__.assert_called_once()
 
 
 if __name__ == '__main__':

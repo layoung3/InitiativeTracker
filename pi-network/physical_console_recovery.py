@@ -8,6 +8,7 @@ import socket
 import stat
 import struct
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -226,23 +227,42 @@ def handle(conn, approved_uid, runner=run):
     return dispatch(action, uuid, runner)
 
 
+def serve_connection(conn, policy_reader=read_policy, runner=run):
+    """One bounded request; a rejected/disconnected client cannot end the listener."""
+    try:
+        # A resident process must not cache a revoked or replaced UID.
+        reply = handle(conn, policy_reader(), runner)
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+        # Never log credentials, requests, controller output or exception messages.
+        print('PHYSICAL_CONSOLE_REFUSED=' + type(exc).__name__, file=sys.stderr, flush=True)
+        reply = {'ok': False}
+    try:
+        conn.settimeout(3)
+        conn.sendall((json.dumps(reply) + '\n').encode('utf-8'))
+    except OSError:
+        pass
+
+
+def serve(server, policy_reader=read_policy, runner=run):
+    """Keep one socket-activated listener resident across ordinary UI refreshes.
+
+    Requests remain serial and individually bounded, with the original peer
+    checks, operation allowlist, controller deadlines and independent rollback.
+    Unexpected listener failures still terminate the process; systemd retains
+    its normal start-rate protection.
+    """
+    while True:
+        conn, _ = server.accept()
+        with conn:
+            serve_connection(conn, policy_reader, runner)
+
+
 def main():
     if os.geteuid() != 0 or os.environ.get('LISTEN_FDS') != '1' or os.environ.get('LISTEN_PID') != str(os.getpid()):
         raise SystemExit('root socket activation required')
-    approved_uid = read_policy()
+    read_policy()
     with socket.socket(fileno=3) as server:
-        server.settimeout(50)
-        conn, _ = server.accept()
-        with conn:
-            try:
-                reply = handle(conn, approved_uid)
-            except (OSError, ValueError, RuntimeError, KeyError, subprocess.TimeoutExpired):
-                reply = {'ok': False}
-            conn.settimeout(3)
-            try:
-                conn.sendall((json.dumps(reply) + '\n').encode('utf-8'))
-            except OSError:
-                pass
+        serve(server)
 
 
 if __name__ == '__main__':

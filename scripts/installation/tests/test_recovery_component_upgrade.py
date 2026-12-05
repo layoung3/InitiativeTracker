@@ -217,6 +217,8 @@ class UpgradeTests(unittest.TestCase):
         self.assertIn(b'SocketMode=0600\n', values['console-socket'][2])
         self.assertIn(b'ProtectHome=true\n', values['console-service'][2])
         self.assertIn(b'RestrictAddressFamilies=AF_UNIX\n', values['console-service'][2])
+        self.assertNotIn(b'RuntimeMaxSec=', values['console-service'][2])
+        self.assertNotIn(b'StartLimitIntervalSec=0', values['console-service'][2])
 
 
 class BundleTests(unittest.TestCase):

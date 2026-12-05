@@ -464,3 +464,33 @@ readiness, export the reviewed exact-commit bundle in WSL, and inspect
 root-controlled staged files on the hub. No live component replacement,
 network switch, desktop handoff, merge or deployment is authorized by this
 preparation. Actual service sandbox and rollback checks remain mandatory.
+
+## Physical acceptance corrective increment: native broker lifecycle
+
+The owner reports a confirmed native console outage after repeated ordinary
+network menu operations: systemd's default five starts per ten seconds
+caused service start-limit-hit and socket service-start-limit-hit. Replace
+the one-request process lifetime with a persistent sequential accept loop,
+retaining per-request peer credentials, current root-owned policy, framing,
+timeouts, fixed operation allowlist and independent recovery timers.
+Remove the obsolete 150-second total runtime limit. Retain systemd's normal
+failure/start-rate protection, service sandbox and socket permissions.
+Sanitize logged request failure categories; do not log credentials.
+Add focused fixtures for 24 requests on one listener and continued service
+after policy revocation, wrong UID, invalid input and client disconnect.
+
+The owner recovered the home Wi-Fi through a phone, reporting no automatic
+return within three to five minutes. Current journals are completed and
+confirmed, with no pending transition. These final states do not establish
+whether the original rollback failed; the legacy web return handoff can
+complete a pending hotspot transition before beginning its own return.
+Collect event timestamps and relevant worker logs before attributing the
+second issue. Pause further switching, credential and reboot acceptance.
+
+The installed candidate remains d1235cab341566448eaf5a69a226fb898ff304c9.
+Exact-head CI and an actual repeated-request test are mandatory for the
+correction. Existing installed root component and desktop receipts must
+be preserved. A separately reviewed, exact predecessor/candidate
+two-file broker/service update and rollback is required; do not run the
+original create-only installer again on the already upgraded Pi. No live
+application, network profile, HTTPS or satellite change is performed here.
