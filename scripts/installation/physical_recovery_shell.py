@@ -94,14 +94,23 @@ def read_console(action, path=SOCKET, timeout=35):
 
 def console_request(action, identity, path=SOCKET, timeout=None):
     """Fixed native broker protocol; no HTTP fallback or caller-supplied argv."""
+    if action == 'stage-wifi':
+        if not isinstance(identity, dict) or set(identity) != {'ssid', 'password'} or not all(isinstance(v, str) for v in identity.values()):
+            raise ValueError('invalid credential request')
+        request = {'action': action, 'credentials': identity}
+    else:
+        request = {'action': action, 'uuid': identity}
     if action in ('status', 'list-saved', 'begin-hotspot', 'recover-hotspot'):
         if identity is not None:
             raise ValueError('unexpected identity')
     elif action in ('begin-return', 'confirm-hotspot', 'confirm-return', 'cancel-hotspot', 'cancel-return'):
         if not isinstance(identity, str) or str(uuid.UUID(identity)) != identity:
             raise ValueError('invalid identity')
-    else:
+    elif action != 'stage-wifi':
         raise ValueError('unsupported network request')
+    raw = (json.dumps(request) + '\n').encode()
+    if len(raw) > 1025:
+        raise ValueError('oversized recovery request')
     if timeout is None:
         timeout = 35 if action in ('status', 'list-saved') else 125
     deadline = time.monotonic() + timeout
@@ -111,7 +120,7 @@ def console_request(action, identity, path=SOCKET, timeout=None):
         _, uid, _ = struct.unpack('3i', conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i')))
         if uid != 0:
             raise PermissionError('untrusted recovery broker')
-        conn.sendall((json.dumps({'action': action, 'uuid': identity}) + '\n').encode())
+        conn.sendall(raw)
         data = bytearray()
         while b'\n' not in data:
             remaining = deadline - time.monotonic()
@@ -229,17 +238,20 @@ def run_panel(settings, home, native_controls=False):
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         menu = module.NetworkMenu(console_request)
-        def apply(snapshot, choice):
-            # Serialize mutation with the browser/update lifecycle. Never initiate
-            # a network switch while the owned update checker is active.
+        def mutate(operation):
+            # Serialize mutations with the browser/update lifecycle.
             with lifecycle_lock:
                 if session.updater is not None and session.updater.poll() is None:
                     raise module.MenuError('Finish the update prompt before changing networks.')
                 if finished.is_set():
                     raise module.MenuError('Recovery shell is closing.')
-                return menu.apply(snapshot, choice)
+                return operation()
+        def apply(snapshot, choice):
+            return mutate(lambda: menu.apply(snapshot, choice))
+        def stage(snapshot, credentials):
+            return mutate(lambda: menu.stage_wifi(snapshot, credentials))
         network_button.set_label('Network')
-        module.attach(Gtk, GLib, box, network_button, menu, apply, finished)
+        module.attach(Gtk, GLib, box, network_button, menu, apply, finished, stage)
     else:
         network_button.connect('clicked', network)
     def update_label(label, text):

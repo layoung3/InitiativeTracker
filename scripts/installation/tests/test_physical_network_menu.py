@@ -99,6 +99,42 @@ class NetworkMenuTests(unittest.TestCase):
         self.assertIn('acknowledged', self.model.apply(snapshot, choice))
         self.request.assert_called_with('recover-hotspot', None)
 
+    def test_touch_input_covers_printable_ascii_and_clears_after_submission(self):
+        chars = set(' '.join(''.join(menu.keyboard_rows(mode)) for mode in ('lower', 'upper', 'symbols')))
+        self.assertEqual(chars, set(chr(i) for i in range(32, 127)))
+        entry = menu.TouchCredentials()
+        for char in 'Fixture Wi-Fi':
+            entry.press(char)
+        entry.select('password')
+        for char in ' leading\\path ':
+            entry.press(char)
+        entry.press('x')
+        entry.press('Backspace')
+        self.assertEqual(entry.take(), {'ssid': 'Fixture Wi-Fi', 'password': ' leading\\path '})
+        self.assertEqual(entry.values, {'ssid': '', 'password': ''})
+
+    def test_stage_requires_stable_hotspot_and_saves_without_switching(self):
+        self.state['active'] = menu.HOTSPOT
+        snapshot = self.model.snapshot()
+        self.assertTrue(self.model.can_stage(snapshot))
+        credentials = {'ssid': 'Fixture Wi-Fi', 'password': 'fixture passphrase'}
+        self.reply = {'ok': True, 'saved': True, 'uuid': ID}
+        self.assertIn('Network saved', self.model.stage_wifi(snapshot, credentials))
+        self.assertEqual(self.request.call_args.args, ('stage-wifi', credentials))
+        self.state['active'] = 'Fixture Wi-Fi'
+        with self.assertRaisesRegex(menu.MenuError, 'changed'):
+            self.model.stage_wifi(snapshot, credentials)
+        self.assertEqual(sum(c.args[0] == 'stage-wifi' for c in self.request.call_args_list), 1)
+
+    def test_invalid_credentials_never_reach_broker(self):
+        self.state['active'] = menu.HOTSPOT
+        snapshot = self.model.snapshot()
+        for value in ({'ssid': 'Fixture', 'password': 'short'},
+                      {'ssid': 'x' * 33, 'password': 'password00'}):
+            with self.assertRaises(ValueError):
+                self.model.stage_wifi(snapshot, value)
+        self.assertFalse(any(c.args[0] == 'stage-wifi' for c in self.request.call_args_list))
+
     def test_unacknowledged_operation_is_not_retried(self):
         snapshot = self.model.snapshot()
         self.reply = {'ok': False}

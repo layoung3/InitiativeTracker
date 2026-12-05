@@ -110,6 +110,37 @@ class ConsoleTests(unittest.TestCase):
                 console.dispatch('recover-hotspot', None, runner)
             self.assertFalse(any(call.args[0][1:2] == ['recover-hotspot'] for call in runner.call_args_list))
 
+    def test_stage_wifi_requires_stable_hotspot_and_passes_only_stdin(self):
+        credentials = {'ssid': 'Fixture Wi-Fi', 'password': 'fixture passphrase'}
+        request = json.dumps({'action': 'stage-wifi', 'credentials': credentials}).encode()
+        self.assertEqual(console.parse_request(request), ('stage-wifi', credentials))
+        runner = self.runner(active=console.HOTSPOT)
+        original = runner.side_effect
+        def run(argv, timeout=15, input_data=None):
+            if argv == [console.PROVISION]:
+                self.assertEqual(json.loads(input_data), credentials)
+                return json.dumps({'uuid': UID, 'saved': True})
+            self.assertIsNone(input_data)
+            return original(argv, timeout)
+        runner.side_effect = run
+        self.assertEqual(console.dispatch('stage-wifi', credentials, runner),
+                         {'ok': True, 'saved': True, 'uuid': UID})
+        runner.assert_any_call([console.PROVISION], timeout=30, input_data=json.dumps(credentials))
+        for refused in (self.runner(), self.runner(active=console.HOTSPOT, recovery='pending'),
+                        self.runner(active=console.HOTSPOT, returning='pending')):
+            with self.assertRaises(RuntimeError):
+                console.dispatch('stage-wifi', credentials, refused)
+            self.assertFalse(any(c.args[0] == [console.PROVISION] for c in refused.call_args_list))
+
+    def test_native_credentials_reject_invalid_or_unexpected_fields(self):
+        for value in ({'ssid': 'Fixture', 'password': 'short'},
+                      {'ssid': 'Fixture', 'password': 'password00', 'extra': 1},
+                      {'ssid': 'x\ninvalid', 'password': 'password00'},
+                      {'ssid': 'x' * 33, 'password': 'password00'},
+                      {'ssid': 'Fixture', 'password': 'z' * 64}):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                console.parse_request(json.dumps({'action': 'stage-wifi', 'credentials': value}).encode())
+
     def test_peer_and_framing_checks(self):
         runner = self.runner()
         left, right = socket.socketpair()

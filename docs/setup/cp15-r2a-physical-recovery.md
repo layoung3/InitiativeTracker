@@ -240,3 +240,39 @@ Added six disconnected controller fixtures, a broker test and a menu test.
 Exact-head CI and owner WSL tests are required before acceptance. No controller,
 broker, service or profile was changed on a physical hub. Native credential
 entry and guarded component installation remain unfinished. Keep this draft.
+
+## Fifth increment — native credential staging and touch entry
+
+The draft native menu can add a WPA-Personal Wi-Fi network while the private
+hotspot is active and its supervised transitions have finished. A local touch
+keypad provides lowercase, uppercase, digits, printable ASCII punctuation,
+spaces, backspace and clear. The password field is masked. Cancel and submission
+clear the displayed form. The keypad does not require an external keyboard.
+No credential is included in status text, command arguments, or the PR evidence.
+The native request is bounded, independently validated by the broker and existing
+root provisioner, and passes credentials through stdin to the fixed provisioner
+only. The returned UUID is verified as a creation receipt.
+
+The existing provisioner now retains exact UTF-8 SSID bytes using the documented
+NetworkManager decimal-byte-list keyfile representation and escapes GLib string
+values for passphrases. New profiles receive a unique safe internal connection
+identifier distinct from their SSID, are inactive with autoconnect disabled, and
+use atomic create-only publication and protected permissions. No existing profile
+is replaced. A timeout is treated as unacknowledged, with no automatic retry.
+The operator refreshes saved networks, selects the new profile and uses the
+existing supervised connection workflow. The menu revalidates state and refuses
+mutation while the owned updater is running.
+
+The prototype supports ordinary WPA-Personal passphrases and 64-hex keys;
+the built-in keypad enters ASCII only. Enterprise, open Wi-Fi, captive portals,
+Unicode entry via the keypad, and actual access point compatibility remain outside
+this increment. Actual NetworkManager keyfile loading and the touchscreen layout
+must be qualified before commissioning. No claim of real hardware success.
+Added broker, serialization and menu/entry fixtures; exact-head tests pending.
+The existing web provisioner shares the serialization correction, so both
+legacy and native provisioning behavior must be included in acceptance.
+
+Remaining: qualify these changes, review broker authority and coordination,
+finish guarded installation/rollback and kiosk deployment, test a disposable Pi
+with no keyboard, and complete R2B/R2C portable HTTPS and player onboarding.
+The draft has not modified any installed Pi, live credentials or network.

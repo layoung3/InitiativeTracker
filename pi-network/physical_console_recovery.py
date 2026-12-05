@@ -16,6 +16,7 @@ ROOT = '/usr/local/libexec/initiativetracker/'
 CONTROL = ROOT + 'initiativetracker-network-control'
 RETURN = ROOT + 'initiativetracker-network-return'
 BRIDGE = ROOT + 'initiativetracker-web-network-bridge'
+PROVISION = ROOT + 'initiativetracker-wifi-provision'
 HOTSPOT = 'InitiativeTracker-Recovery'
 DISCONNECTED = ('', '--', 'unknown')
 UUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z')
@@ -59,10 +60,26 @@ def read_policy(path=POLICY):
     return uid
 
 
+def validate_credentials(value):
+    if not isinstance(value, dict) or set(value) != {'ssid', 'password'}:
+        raise ValueError('invalid credential request')
+    ssid, password = value['ssid'], value['password']
+    if not isinstance(ssid, str) or not ssid.isprintable() or not 1 <= len(ssid.encode('utf-8')) <= 32:
+        raise ValueError('invalid network name')
+    if not isinstance(password, str) or not (
+        (8 <= len(password) <= 63 and all(32 <= ord(c) <= 126 for c in password)) or
+        re.fullmatch(r'[0-9a-fA-F]{64}', password)
+    ):
+        raise ValueError('invalid WPA-Personal credentials')
+    return {'ssid': ssid, 'password': password}
+
+
 def parse_request(raw):
     if len(raw) > 1024:
         raise ValueError('oversized request')
     request = decode(raw)
+    if isinstance(request, dict) and set(request) == {'action', 'credentials'} and request['action'] == 'stage-wifi':
+        return 'stage-wifi', validate_credentials(request['credentials'])
     if not isinstance(request, dict) or set(request) != {'action', 'uuid'}:
         raise ValueError('unexpected request fields')
     action, value = request['action'], request['uuid']
@@ -73,8 +90,8 @@ def parse_request(raw):
     raise ValueError('unsupported console request')
 
 
-def run(argv, timeout=15):
-    completed = subprocess.run(argv, capture_output=True, text=True, timeout=timeout,
+def run(argv, timeout=15, input_data=None):
+    completed = subprocess.run(argv, input=input_data, capture_output=True, text=True, timeout=timeout,
                                env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LANG': 'C'})
     if completed.returncode or len(completed.stdout) > 32768:
         raise RuntimeError('controller unavailable or refused operation')
@@ -127,6 +144,19 @@ def dispatch(action, uuid, runner=run):
     if action == 'list-saved':
         return {'ok': True, 'profiles': saved(runner)}
     state = status(runner)
+    if action == 'stage-wifi':
+        credentials = validate_credentials(uuid)
+        if (state['active'] != HOTSPOT or not state['returnEnabled']
+                or state['hotspotState'] not in RECOVERY_FINAL or state['returnState'] not in RETURN_FINAL):
+            raise RuntimeError('confirm the private hotspot before saving new Wi-Fi')
+        # The existing provisioner creates an inactive, unique root-owned
+        # profile. It receives credentials only via stdin, never process argv.
+        receipt = decode(runner([PROVISION], timeout=30, input_data=json.dumps(credentials)))
+        if (not isinstance(receipt, dict) or set(receipt) != {'uuid', 'saved'}
+                or receipt['saved'] is not True or not isinstance(receipt['uuid'], str)
+                or not UUID.fullmatch(receipt['uuid'])):
+            raise RuntimeError('profile creation receipt unavailable')
+        return {'ok': True, 'saved': True, 'uuid': receipt['uuid'].lower()}
     if action.startswith('begin-') or action == 'recover-hotspot':
         if state['hotspotState'] not in RECOVERY_FINAL or state['returnState'] not in RETURN_FINAL:
             raise RuntimeError('existing transition requires recovery')
