@@ -45,7 +45,11 @@ public sealed class PlayerEncounterPrivacyWebTests
         var url = $"/player/character/{id:D}";
         var before = await (await player.Send(url)).Content.ReadAsStringAsync();
         Assert.Contains("Join Combat", before);
-        Assert.Equal(HttpStatusCode.Forbidden, (await stranger.Send(url)).StatusCode);
+        // Cookie auth redirects forbidden GETs to AccessDenied; verify
+        // that the other player's character sheet content is not served.
+        var forbiddenGet = await stranger.Send(url);
+        Assert.True(forbiddenGet.StatusCode is HttpStatusCode.Redirect or HttpStatusCode.Forbidden);
+        Assert.DoesNotContain("Join Combat", await forbiddenGet.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.Forbidden, (await Post(stranger, url + "?handler=JoinEncounter",
             await stranger.Token("/player"), ("initiative", "50"))).StatusCode);
 
