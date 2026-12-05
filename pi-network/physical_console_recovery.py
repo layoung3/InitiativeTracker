@@ -20,6 +20,7 @@ HOTSPOT = 'InitiativeTracker-Recovery'
 UUID = re.compile(r'[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\Z')
 RECOVERY_FINAL = ('none', 'recovered', 'completed')
 RETURN_FINAL = ('none', 'confirmed', 'rolled_back')
+IDENTITY_ACTIONS = ('begin-return', 'confirm-hotspot', 'confirm-return', 'cancel-hotspot', 'cancel-return')
 
 
 def unique_fields(pairs):
@@ -64,9 +65,9 @@ def parse_request(raw):
     if not isinstance(request, dict) or set(request) != {'action', 'uuid'}:
         raise ValueError('unexpected request fields')
     action, value = request['action'], request['uuid']
-    if action == 'begin-return' and isinstance(value, str) and UUID.fullmatch(value):
+    if action in IDENTITY_ACTIONS and isinstance(value, str) and UUID.fullmatch(value):
         return action, value.lower()
-    if action in ('status', 'list-saved', 'begin-hotspot', 'confirm-hotspot', 'confirm-return') and value is None:
+    if action in ('status', 'list-saved', 'begin-hotspot') and value is None:
         return action, None
     raise ValueError('unsupported console request')
 
@@ -92,9 +93,16 @@ def status(runner=run):
         raise ValueError('connection state changed; refresh')
     if rstate not in (*RECOVERY_FINAL, 'pending', 'target_validated', 'restore_previous', 'activate_recovery') or sstate not in (*RETURN_FINAL, 'pending', 'failed'):
         raise ValueError('unknown controller state')
+    def identity(values, key, state):
+        value = values.get(key, '')
+        return value.lower() if state == 'pending' and UUID.fullmatch(value) else None
     return {'active': active, 'hotspotState': rstate, 'returnState': sstate,
             'hotspotEnabled': recovery['N64C_LIVE_ENABLED'] == 'true',
-            'returnEnabled': returning['RETURN_SWITCH_ENABLED'] == 'true'}
+            'returnEnabled': returning['RETURN_SWITCH_ENABLED'] == 'true',
+            'hotspotTransitionId': identity(recovery, 'TRANSITION_ID', rstate),
+            'returnTransitionId': identity(returning, 'RETURN_TRANSITION_ID', sstate),
+            'hotspotDeadlineUtc': recovery.get('TRANSITION_DEADLINE_UTC', '') if rstate == 'pending' else '',
+            'returnDeadlineEpoch': returning.get('RETURN_DEADLINE_EPOCH', '') if sstate == 'pending' else ''}
 
 
 def saved(runner=run):
@@ -127,17 +135,38 @@ def dispatch(action, uuid, runner=run):
         if action == 'begin-hotspot' and state['hotspotEnabled'] and state['active'] not in ('', '--', HOTSPOT):
             runner([BRIDGE, action])
         elif action == 'begin-return' and state['returnEnabled'] and state['active'] == HOTSPOT and any(p['uuid'] == uuid for p in saved(runner)):
-            runner([BRIDGE, action, uuid])
+            # Native recovery never implicitly confirms a hotspot transition.
+            # Use the same detached worker identity; the return controller
+            # rechecks both journals under the common lock order.
+            runner(['/usr/bin/systemd-run', '--unit=initiativetracker-web-return',
+                    '--collect', '--property=Type=oneshot', RETURN, 'begin',
+                    '--uuid', uuid, '--seconds', '180'])
         else:
             raise RuntimeError('ineligible transition')
         return {'ok': True, 'requested': True}
-    if action == 'confirm-hotspot' and state['hotspotEnabled'] and state['hotspotState'] == 'pending' and state['active'] == HOTSPOT:
-        result = fields(runner([CONTROL, 'confirm']))
-        return {'ok': result.get('EXECUTED_ACTION') == 'CONFIRMED'}
-    if action == 'confirm-return' and state['returnEnabled'] and state['returnState'] == 'pending' and state['active'] not in ('', '--', HOTSPOT):
-        result = fields(runner([RETURN, 'confirm'], timeout=50))
-        return {'ok': result.get('RETURN_ACTION') == 'CONFIRMED'}
-    raise RuntimeError('ineligible confirmation')
+    if action in ('confirm-hotspot', 'cancel-hotspot'):
+        if (not uuid or not state['hotspotEnabled'] or state['hotspotState'] != 'pending'
+                or state['hotspotTransitionId'] != uuid or state['returnState'] not in RETURN_FINAL):
+            raise RuntimeError('transition changed or unavailable')
+        if action == 'confirm-hotspot':
+            if state['active'] != HOTSPOT:
+                raise RuntimeError('target not active')
+            result = fields(runner([CONTROL, 'confirm', '--transition-id', uuid]))
+            return {'ok': result.get('EXECUTED_ACTION') == 'CONFIRMED'}
+        result = fields(runner([CONTROL, 'cancel', '--transition-id', uuid], timeout=80))
+        receipt = result.get('EXECUTED_ACTION', '')
+        return {'ok': receipt == 'ALREADY_RECOVERED' or receipt.startswith('RECOVERED_')}
+    if action in ('confirm-return', 'cancel-return'):
+        if (not uuid or not state['returnEnabled'] or state['returnState'] != 'pending'
+                or state['returnTransitionId'] != uuid or state['hotspotState'] not in RECOVERY_FINAL):
+            raise RuntimeError('transition changed or unavailable')
+        if action == 'confirm-return' and state['active'] in ('', '--', HOTSPOT):
+            raise RuntimeError('target not active')
+        verb = 'confirm' if action == 'confirm-return' else 'cancel'
+        result = fields(runner([RETURN, verb, '--transition-id', uuid], timeout=60))
+        expected = 'CONFIRMED' if verb == 'confirm' else 'ROLLED_BACK_TO_PRIVATE_HOTSPOT'
+        return {'ok': result.get('RETURN_ACTION') == expected}
+    raise RuntimeError('ineligible transition operation')
 
 
 def handle(conn, approved_uid, runner=run):

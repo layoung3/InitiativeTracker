@@ -11,24 +11,31 @@ spec = importlib.util.spec_from_file_location('console', Path(__file__).resolve(
 console = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(console)
 UID = '12345678-1234-1234-1234-123456789abc'
+TRANSITION = 'a2345678-1234-1234-1234-123456789abc'
 
 
 class ConsoleTests(unittest.TestCase):
     def runner(self, active='Fixture Wi-Fi', recovery='completed', returning='none', timer='active', confirmation='CONFIRMED'):
         def execute(argv, timeout=15):
             if argv == [console.CONTROL, 'status']:
-                return f'ACTIVE_PROFILE={active}\nJOURNAL_STATE={recovery}\nN64C_LIVE_ENABLED=true'
+                return f'ACTIVE_PROFILE={active}\nJOURNAL_STATE={recovery}\nN64C_LIVE_ENABLED=true\nTRANSITION_ID={TRANSITION}'
             if argv == [console.RETURN, 'status']:
-                return f'ACTIVE_PROFILE={active}\nRETURN_JOURNAL_STATE={returning}\nRETURN_SWITCH_ENABLED=true'
+                return f'ACTIVE_PROFILE={active}\nRETURN_JOURNAL_STATE={returning}\nRETURN_SWITCH_ENABLED=true\nRETURN_TRANSITION_ID={TRANSITION}'
             if argv == [console.RETURN, 'list-saved']:
                 return 'SAVED_WIFI=' + json.dumps([{'uuid': UID, 'name': 'Fixture Wi-Fi'}])
             if argv[:2] == ['/usr/bin/systemctl', 'is-active']:
                 return timer
-            if argv == [console.RETURN, 'confirm']:
+            if argv == [console.RETURN, 'confirm', '--transition-id', TRANSITION]:
                 return 'RETURN_ACTION=' + confirmation
-            if argv == [console.CONTROL, 'confirm']:
+            if argv == [console.RETURN, 'cancel', '--transition-id', TRANSITION]:
+                return 'RETURN_ACTION=ROLLED_BACK_TO_PRIVATE_HOTSPOT'
+            if argv == [console.CONTROL, 'confirm', '--transition-id', TRANSITION]:
                 return 'EXECUTED_ACTION=CONFIRMED'
-            if argv in ([console.BRIDGE, 'begin-hotspot'], [console.BRIDGE, 'begin-return', UID]):
+            if argv == [console.CONTROL, 'cancel', '--transition-id', TRANSITION]:
+                return 'EXECUTED_ACTION=ALREADY_RECOVERED'
+            if argv == [console.BRIDGE, 'begin-hotspot'] or argv == [
+                '/usr/bin/systemd-run', '--unit=initiativetracker-web-return', '--collect',
+                '--property=Type=oneshot', console.RETURN, 'begin', '--uuid', UID, '--seconds', '180']:
                 return 'REQUEST_ACCEPTED'
             raise AssertionError(argv)
         return Mock(side_effect=execute)
@@ -55,7 +62,9 @@ class ConsoleTests(unittest.TestCase):
         runner.assert_any_call([console.BRIDGE, 'begin-hotspot'])
         runner = self.runner(active=console.HOTSPOT)
         self.assertTrue(console.dispatch('begin-return', UID, runner)['requested'])
-        runner.assert_any_call([console.BRIDGE, 'begin-return', UID])
+        runner.assert_any_call(['/usr/bin/systemd-run', '--unit=initiativetracker-web-return',
+                                '--collect', '--property=Type=oneshot', console.RETURN, 'begin',
+                                '--uuid', UID, '--seconds', '180'])
 
     def test_pending_transition_missing_timer_or_unknown_uuid_refuses_switch(self):
         for runner, action, uuid in ((self.runner(returning='pending'), 'begin-hotspot', None),
@@ -67,9 +76,27 @@ class ConsoleTests(unittest.TestCase):
 
     def test_expired_return_rollback_is_not_reported_as_confirmation(self):
         runner = self.runner(returning='pending', confirmation='ROLLED_BACK_TO_PRIVATE_HOTSPOT')
-        self.assertFalse(console.dispatch('confirm-return', None, runner)['ok'])
+        self.assertFalse(console.dispatch('confirm-return', TRANSITION, runner)['ok'])
         runner = self.runner(active=console.HOTSPOT, recovery='pending')
-        self.assertTrue(console.dispatch('confirm-hotspot', None, runner)['ok'])
+        self.assertTrue(console.dispatch('confirm-hotspot', TRANSITION, runner)['ok'])
+
+    def test_exact_identity_required_for_confirmation_and_cancellation(self):
+        for action, runner in (
+            ('confirm-hotspot', self.runner(active=console.HOTSPOT, recovery='pending')),
+            ('cancel-hotspot', self.runner(active=console.HOTSPOT, recovery='pending')),
+            ('confirm-return', self.runner(returning='pending')),
+            ('cancel-return', self.runner(returning='pending'))):
+            with self.subTest(action=action):
+                for wrong in (None, UID):
+                    with self.assertRaises(RuntimeError):
+                        console.dispatch(action, wrong, runner)
+                self.assertTrue(all(call.args[0][1] == 'status' for call in runner.call_args_list))
+                self.assertTrue(console.dispatch(action, TRANSITION, runner)['ok'])
+        for action in ('confirm-hotspot', 'confirm-return', 'cancel-hotspot', 'cancel-return'):
+            with self.assertRaises(ValueError):
+                console.parse_request(json.dumps({'action': action, 'uuid': None}).encode())
+            self.assertEqual(console.parse_request(json.dumps({'action': action, 'uuid': TRANSITION}).encode()),
+                             (action, TRANSITION))
 
     def test_peer_and_framing_checks(self):
         runner = self.runner()

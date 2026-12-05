@@ -159,3 +159,34 @@ credential-entry and disconnected/saved-network recovery, native touch and
 compositor integration, guarded existing-hub migration and rollback. The new
 web controls remain disabled by default and the native prototype remains
 uncommissioned. No R2B/R2C release or live update is authorized.
+
+## Second increment — transition identity and cancellation
+
+The controller and return worker now acquire the existing control and return
+journal locks in the same order used by boot fallback. New hotspot switches
+refuse a pending saved-Wi-Fi return; the return controller retains its existing
+recovery-journal guard. The native protocol requires an exact pending transition
+UUID for confirmation or cancellation; it rechecks that UUID in the controller
+under the locks. New saved-Wi-Fi return journals have a UUID and durable directory
+synchronization. Older pending return journals without a UUID are not assigned a
+fabricated identity: the existing timer/legacy recovery path remains available.
+Saved-network confirmation now checks the active wlan0 UUID and completed device
+activation, not merely a matching display name.
+
+Explicit cancellation fences recovery before attempting rollback, allowing
+the existing independent timer to retry a failed recovery. Native saved-Wi-Fi
+return no longer invokes the legacy implicit hotspot-confirmation handoff.
+The legacy web command protocol remains compatible and still requires its
+existing gates; it has not yet gained per-transition identity. These changes
+serialize the two controllers and boot fallback, not every possible
+NetworkManager actor. Existing independent tools and remaining controller
+coordination require review before enabling native mutation.
+
+Eight new controller tests cover stale confirmation/cancellation, cancellation
+fencing and retry, exact active UUID, legacy journal compatibility, conflicting
+pending journals and common lock order. The native protocol tests add matching
+and stale identity cases. This is a source increment pending exact-head
+qualification, not a commissioned native broker or deployable Pi update.
+The desktop shell still exposes only Home and read-only status; native action
+buttons, credential entry, socket/unit provisioning, disconnected recovery,
+component upgrade/rollback and actual touchscreen qualification remain open.

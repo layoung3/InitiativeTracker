@@ -145,12 +145,37 @@ def recover(path,d):
     return 'RECOVERY_FAILED_RETRY_NEXT_TIMER'
 
 
+def pending_return():
+    path = STATE / 'return-transition.json'
+    if path.is_symlink(): return True
+    if not path.exists(): return False
+    try:
+        if not path.is_file() or path.stat().st_size > 8192: return True
+        value = json.loads(path.read_text())
+        return not isinstance(value, dict) or value.get('state') not in ('confirmed', 'rolled_back', 'failed')
+    except (OSError, ValueError):
+        return True
+
+
+def require_transition(d, expected):
+    if not isinstance(expected, str):
+        raise ValueError('invalid transition identity')
+    try:
+        valid = str(uuid.UUID(expected)) == expected
+    except ValueError:
+        valid = False
+    if not valid or not d or d['state'] != 'pending' or d['id'] != expected:
+        raise ValueError('transition changed or no longer pending; refresh')
+
+
 def run(args):
     if os.geteuid() != 0: raise PermissionError('requires root')
     STATE.mkdir(mode=0o700, parents=True,exist_ok=True)
     fd=os.open(STATE/'control.lock', os.O_CREAT|os.O_RDWR,0o600)
-    with os.fdopen(fd,'r+') as lock:
+    # Use the same fixed lock order as the boot fallback and return controller.
+    with os.fdopen(fd,'r+') as lock, (STATE/'return-transition.lock').open('a+b') as returning:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        fcntl.flock(returning,fcntl.LOCK_EX)
         path=STATE/'transition.json'
         d=load(path)
         active=current()
@@ -158,12 +183,24 @@ def run(args):
         print('N64C_LIVE_ENABLED='+str(enabled()).lower())
         print('ACTIVE_PROFILE='+active)
         print('JOURNAL_STATE='+(d['state'] if d else 'none'))
+        print('TRANSITION_ID='+(d['id'] if d and d['state']=='pending' else ''))
+        print('TRANSITION_DEADLINE_UTC='+(d['deadline_utc'] if d and d['state']=='pending' else ''))
         print('RECOMMENDATION='+decision)
+        expected=getattr(args,'transition_id','')
+        if expected and args.action not in ('confirm','cancel'):
+            raise ValueError('unexpected transition identity')
         if args.action == 'status': print('EXECUTED_ACTION=NONE'); return
         if args.action == 'begin':
             if args.execute != 'CONFIRM_DISCONNECT': raise ValueError('explicit confirmation required')
+            if pending_return(): raise ValueError('saved Wi-Fi return pending')
             begin(path,args.target,args.seconds); return
+        if args.action == 'cancel':
+            require_transition(d,expected)
+            if not enabled(): raise PermissionError('live switching disabled')
+            update(path,d,'restore_previous','operator_cancelled_exact_transition')
+            print('EXECUTED_ACTION='+recover(path,d)); return
         if args.action == 'confirm':
+            if expected: require_transition(d,expected)
             if not d or d['state']!='pending' or datetime.now(timezone.utc)>=parse(d['deadline_utc']) or active!=d['target']:
                 raise ValueError('target not active or confirmation window expired')
             if not enabled(): raise PermissionError('live switching disabled')
@@ -181,7 +218,8 @@ def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action',choices=('status','tick','begin','confirm'))
+    p.add_argument('action',choices=('status','tick','begin','confirm','cancel'))
+    p.add_argument('--transition-id',default='')
     p.add_argument('--target',default=RECOVERY)
     p.add_argument('--seconds',type=int,default=180)
     p.add_argument('--execute',default='')
