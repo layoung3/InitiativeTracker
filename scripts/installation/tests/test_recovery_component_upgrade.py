@@ -220,6 +220,14 @@ class UpgradeTests(unittest.TestCase):
 
 
 class BundleTests(unittest.TestCase):
+    def test_reviewed_fallback_pair_matches_owner_hardware_preflight(self):
+        self.assertEqual(upgrade.LEGACY_PREDECESSORS['initiativetracker-boot-fallback'], (
+            '37abde14ede00bf40f63c31c0671d373440c8d5c31cdf830f71ce8b60b425f5e',
+            'da1f8ee834c49cb2563ac0c77789ab837fc4ed2d7d4defd8b1a9e1bdc94ce859'))
+        self.assertNotIn('7f14f9a3a170e1bd99774daae29caa995a7d9cdb81687ffe24e6c8e44c7d9630',
+                         upgrade.LEGACY_PREDECESSORS['initiativetracker-boot-fallback'])
+
+
     def test_export_uses_exact_commits_not_worktree(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -30,7 +30,8 @@ GUARDS = ('/etc/initiativetracker/updater.conf', '/etc/initiativetracker/appsett
 LIMIT = 524288
 # Reviewed historical N6 component snapshot, c624fdbb84b741c08093456ca97074d61a17270b.
 # The four core bodies are identical to BASE except for the Python shebang.
-# The fallback additionally needs the BASE shared-lock implementation.
+# The installed N7 fallback (29c23de05e1dcec1f6a3068817f5294c6c3604b8)
+# already has the BASE shared-lock implementation; only its shebang differs.
 CORE_PREDECESSORS = (
     'initiativetracker-network-control', 'initiativetracker-network-return',
     'initiativetracker-web-network-bridge', 'initiativetracker-wifi-provision',
@@ -51,7 +52,7 @@ LEGACY_PREDECESSORS = {
         'fba1bfa9e83db94dadb010c7fb6ebe11ff188936b0a3858ba220a9182cb20fd8'),
     'initiativetracker-boot-fallback': (
         '37abde14ede00bf40f63c31c0671d373440c8d5c31cdf830f71ce8b60b425f5e',
-        '7f14f9a3a170e1bd99774daae29caa995a7d9cdb81687ffe24e6c8e44c7d9630'),
+        'da1f8ee834c49cb2563ac0c77789ab837fc4ed2d7d4defd8b1a9e1bdc94ce859'),
 }
 # name: (Git source, target, predecessor exists, installed mode)
 FILES = {

@@ -438,3 +438,29 @@ The existing Labwc directory and startup file have group-write permissions,
 which the handoff deliberately refuses. Obtain separate owner approval before
 the narrowly scoped dependency/permission preparation. No production changes
 were performed. Hardware acceptance and R2B/R2C remain open.
+
+## Owner preparation and exact installed N7 fallback
+
+Owner WSL verified commit 5635a74f208ed110b9cffe6e8014a6d8b43d7897:
+222/222 network tests and 18/18 physical menu/shell tests passed.
+The matching GTK Layer Shell introspection package was installed with no
+other package upgrades/removals; both GTK namespaces now import. Group-write
+was removed from the Labwc startup file and its directory, preserving content
+and ownership.
+
+Additional installed SHA-256 evidence identifies the boot fallback at
+29c23de05e1dcec1f6a3068817f5294c6c3604b8, not the earlier N6 snapshot.
+Its program body is identical to the BASE fallback, including the shared
+controller locks. The exact allowed historical fallback predecessor is now
+the observed N7 digest; the earlier N6 fallback is no longer admitted.
+The three companion scripts (discovery, existing web socket broker and return
+handoff) each match c624fdbb84b741c08093456ca97074d61a17270b, with bodies
+identical to BASE except interpreter invocation. No companion changes are
+necessary for this compatibility correction; their existing behavior remains
+in scope for hardware testing.
+
+Next: review exact-head qualification and perform actual Wayland/touch
+readiness, export the reviewed exact-commit bundle in WSL, and inspect
+root-controlled staged files on the hub. No live component replacement,
+network switch, desktop handoff, merge or deployment is authorized by this
+preparation. Actual service sandbox and rollback checks remain mandatory.
