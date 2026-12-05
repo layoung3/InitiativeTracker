@@ -150,7 +150,7 @@ test('normal DM login and player QR journey wait for hub approval automatically'
             await page.locator('[name=JoinCode]').fill(joinCode);
             await page.locator('[name=PlayerName]').fill(name);
             await page.getByRole('button', {name:'Create Player Profile', exact:true}).click();
-            await page.getByText('Save your recovery key').waitFor();
+            await page.getByRole('heading', {name:'Save Your Recovery Key', exact:true}).waitFor();
             await page.getByRole('link', {name:/Request Hub Approval|Continue to My Characters/}).click();
             await page.getByRole('heading', {name:'Waiting for approval on hub', exact:true}).waitFor({timeout:20000});
             assert.equal(new URL(page.url()).pathname, '/secure-access/wait');
