@@ -1,20 +1,121 @@
 #!/usr/bin/python3 -I
 """Restricted resident web broker. One bounded request per connection.
-Existing application UID and action allowlist only; credentials are never logged.
+Existing application UID; explicit root opt-in for the exact-state physical web API.
+Credentials are never logged. The separate physical console socket is unchanged.
 """
+import hashlib
 import json
 import os
+from pathlib import Path
 import pwd
 import re
 import socket
+import stat
 import struct
 import subprocess
 import sys
 import time
+import types
 
 HELPER = '/usr/local/libexec/initiativetracker/initiativetracker-web-network-bridge'
 SECRET_PATH = '/etc/initiativetracker/network/recovery-wifi.password'
 UUID = re.compile(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')
+
+
+# The installed, hardware-qualified native broker is the source of the
+# exact-transition semantics. This is an explicit version pin, not an import
+# from a writable search path. Review and update together on future changes.
+PHYSICAL_GATE = Path('/etc/initiativetracker/network/physical-web-v1.enabled')
+PHYSICAL_MODULE = Path('/usr/local/libexec/initiativetracker/physical_console_recovery.py')
+PHYSICAL_SHA256 = '62e6fd3ae11a3c56be376d3bd6d89b60455f9ffd95a872b8793fa63c16d6d7e1'
+PHYSICAL_PREFIX = 'physical-v1-'
+PHYSICAL_NO_ID = ('snapshot', 'begin-hotspot', 'recover-hotspot')
+PHYSICAL_ID = ('begin-return', 'confirm-hotspot', 'cancel-hotspot', 'confirm-return', 'cancel-return')
+MAX_REPLY = 32768
+
+
+def protected_read(path, mode, limit, missing=False):
+    """Read only root-owned, fixed-path files without following symlinks."""
+    try:
+        for directory in reversed(path.parents):
+            info = directory.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+                raise PermissionError('unsafe protected ancestry')
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        if missing:
+            return None
+        raise
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or (info.st_uid, info.st_gid) != (0, 0)
+                or stat.S_IMODE(info.st_mode) != mode or info.st_nlink != 1 or info.st_size > limit):
+            raise PermissionError('unsafe protected file')
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError('oversized protected file')
+    return data
+
+
+def physical_gate_armed():
+    """Missing gate preserves legacy compatibility; malformed gate refuses mutations."""
+    data = protected_read(PHYSICAL_GATE, 0o600, 128, missing=True)
+    if data is None:
+        return False
+    if data != b'ENABLE_PHYSICAL_WEB_V1=yes\n':
+        raise PermissionError('invalid physical web gate')
+    return True
+
+
+def verified_physical_module():
+    raw = protected_read(PHYSICAL_MODULE, 0o755, 32768)
+    if hashlib.sha256(raw).hexdigest() != PHYSICAL_SHA256:
+        raise PermissionError('physical controller revision not approved')
+    module = types.ModuleType('it_verified_physical_web_v1')
+    module.__file__ = str(PHYSICAL_MODULE)
+    # Compile only the exact pinned root-owned source. No bytecode cache or
+    # caller-selected import path. The module's main/socket server is not run.
+    exec(compile(raw, str(PHYSICAL_MODULE), 'exec'), module.__dict__)
+    module.read_policy()  # require an independently commissioned native console
+    return module
+
+
+def parse_physical_request(data):
+    if len(data) > 1024:
+        raise ValueError('oversized request')
+    obj = json.loads(data, object_pairs_hook=unique_fields)
+    if not isinstance(obj, dict) or not isinstance(obj.get('action'), str):
+        return None
+    action = obj['action']
+    if not action.startswith(PHYSICAL_PREFIX):
+        return None
+    if set(obj) != {'action', 'uuid'}:
+        raise ValueError('unexpected physical web fields')
+    action = action[len(PHYSICAL_PREFIX):]
+    value = obj['uuid']
+    if action in PHYSICAL_NO_ID and value is None:
+        return action, None
+    if action in PHYSICAL_ID and isinstance(value, str) and UUID.fullmatch(value) and value == value.lower():
+        return action, value
+    raise ValueError('unsupported physical web operation or identity')
+
+
+def physical_dispatch(action, identity):
+    # OS trust boundary: the existing application UID is authorized only by
+    # this opt-in. HTTP physical-screen provenance is enforced by the web
+    # application, not by the Unix socket or a caller-asserted physical flag.
+    if not physical_gate_armed():
+        raise PermissionError('physical web commands are not commissioned')
+    native = verified_physical_module()
+    if action == 'snapshot' and identity is None:
+        # No fresh scans, credentials, network mutations or implicit confirmation.
+        return {'ok': True, 'state': native.status(), 'profiles': native.saved()}
+    if action in PHYSICAL_NO_ID[1:] and identity is None:
+        return native.dispatch(action, None)
+    if (action in PHYSICAL_ID and isinstance(identity, str) and UUID.fullmatch(identity)
+            and identity == identity.lower()):
+        return native.dispatch(action, identity)
+    raise ValueError('unsupported physical web action')
 
 
 def unique_fields(pairs):
@@ -95,7 +196,17 @@ def handle(conn):
             raise ValueError('oversized request')
     if data.index(b'\n') != len(data) - 1:
         raise ValueError('extra data')
-    args = parse_request(data[:-1].decode('utf-8', errors='strict'))
+    raw = data[:-1].decode('utf-8', errors='strict')
+    physical = parse_physical_request(raw)
+    if physical is not None:
+        return physical_dispatch(*physical)
+    args = parse_request(raw)
+    # While commissioned for exact-state control, never allow a legacy
+    # begin/confirm/provision/password path to bypass that contract. Existing
+    # read-only status and local setup QR remain available. Gate absent means
+    # the previous behavior is retained (including legacy remote DM support).
+    if args != [HELPER, 'status'] and args != ['hotspot-join-qr'] and physical_gate_armed():
+        raise PermissionError('legacy network mutations disabled in exact-state mode')
     if args[0] == 'hotspot-join-qr':
         return {'ok': True, 'wifiQr': private_hotspot_payload()}
     if args[0].endswith(('initiativetracker-wifi-provision', 'initiativetracker-hotspot-password')):
@@ -118,13 +229,16 @@ def serve_connection(conn):
         response = {'ok': False}
     try:
         conn.settimeout(3)
-        conn.sendall((json.dumps(response) + '\n').encode('utf-8'))
+        encoded = (json.dumps(response) + '\n').encode('utf-8')
+        if len(encoded) > MAX_REPLY:
+            encoded = b'{"ok":false}\n'
+        conn.sendall(encoded)
     except OSError:
         pass
 
 
 def serve(server):
-    """One resident socket-activated process; no new privileges or actions.
+    """One resident socket-activated process; fixed gated action families.
 
     Keep normal systemd failure/start-rate limits. The existing peer check,
     fixed command allowlist and per-controller timeouts still apply to every

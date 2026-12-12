@@ -605,3 +605,48 @@ Next integration stages:
 
 This increment is draft source only. The physical console, desktop
 handoff, watchdog, web page and installed Pi configuration are unchanged.
+
+### Exact-state web command protocol (draft, not commissioned)
+
+The transport-only resident web broker revision passed all six exact-head
+CI workflows. Add a separate versioned physical-v1 command family on the
+existing application-account web socket. This deliberately does not change
+the installed independent native socket, UID, watchdog or controller bytes.
+The root gate /etc/initiativetracker/network/physical-web-v1.enabled must be
+a protected root:root 0600 regular file with exactly
+ENABLE_PHYSICAL_WEB_V1=yes followed by a newline; absent means the existing
+legacy web protocol remains unchanged, malformed means mutations fail closed.
+Only commission after the complete physical page and migration plan pass.
+
+Snapshot is read-only (actual native status and saved profiles; no scan).
+The seven exact-state switch/recovery operations are restricted to their
+existing native dispatch functions: begin-hotspot, recover-hotspot,
+begin-return, confirm-hotspot, cancel-hotspot, confirm-return, cancel-return.
+Each operation requiring an identity must carry its exact canonical UUID.
+No new arbitrary commands, credential mutations, desktop restarts or native
+socket access. Reuse the exact SHA-256-pinned, root-owned, hardware-qualified
+physical_console_recovery.py source and its commissioned policy; verify on
+each request, do not run its socket server or import from a writable path.
+A version change requires deliberate review of the pin. Bound response size.
+
+The trust boundary is important: the existing web application's OS service
+UID is the delegated principal when the root gate is armed. The HTTP page
+must independently enforce physical HTTPS provenance, exact Origin and
+antiforgery; the broker cannot prove a particular request originated from a
+physical browser. An attacker controlling that service UID could invoke the
+delegated operations. No assertion of OS-level physical-only authority for
+the web broker is made. The independent native broker remains separate.
+While the gate is present and valid, legacy web mutations (including the
+implicit-confirmation handoff and old credential/password requests) are
+refused; status and the existing local-setup QR read remain available.
+This prevents old web confirmation from targeting a different transition.
+Do not arm with legacy workers or a transition in progress. The future
+physical page must supply replacements for credential/password workflows and
+appropriate remote DM read-only messaging before arming. Do not install or
+arm this protocol independently on the live hub yet.
+
+Add ten protocol fixtures for exact IDs and allowlist, disabled/malformed gate,
+legacy compatibility/conflict refusal, peer identity, bounded response,
+native policy and version pin, read-only snapshot and exact dispatch/refusal.
+Actual service sandbox, native/web coexistence and complete web-page tests
+remain required. No installed changes, release or merge.
