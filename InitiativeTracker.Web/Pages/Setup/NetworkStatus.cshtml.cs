@@ -26,7 +26,7 @@ public sealed class NetworkStatusModel(IPhysicalHubNetworkRecovery recovery, ITr
         _ => null
     };
 
-    private void Headers() => SecureAccess.Headers(HttpContext);
+    private void Headers() => global::InitiativeTracker.Web.Infrastructure.SecureAccess.Headers(HttpContext);
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
