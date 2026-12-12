@@ -173,10 +173,44 @@ public sealed class NetworkCommandBridge(IConfiguration configuration)
         return (true, "Physical controller acknowledged the operation.");
     }
 
-    private async Task<JsonDocument?> PhysicalRequestAsync(
+    public async Task<bool> StagePhysicalWifiAsync(string ssid, string password, CancellationToken cancellationToken)
+    {
+        if (!Enabled || !PhysicalWebNetworkState.ValidCredentials(ssid, password)) return false;
+        var request = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            action = "physical-v1-stage-wifi", uuid = new { ssid, password }
+        }) + "\n");
+        try
+        {
+            using var response = await PhysicalExchangeAsync(request, TimeSpan.FromSeconds(65), cancellationToken);
+            if (response is null) return false;
+            var reply = response.RootElement;
+            return reply.ValueKind == JsonValueKind.Object &&
+                reply.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True &&
+                reply.TryGetProperty("saved", out var saved) && saved.ValueKind == JsonValueKind.True &&
+                reply.TryGetProperty("uuid", out var uuid) && uuid.ValueKind == JsonValueKind.String &&
+                PhysicalWebNetworkState.CanonicalId(uuid.GetString());
+        }
+        finally
+        {
+            // Best effort cleanup of the temporary serialized request buffer.
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(request);
+        }
+    }
+
+    private Task<JsonDocument?> PhysicalRequestAsync(
         string action, string? identity, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        if (!Enabled || !PhysicalWebNetworkState.ValidRequest(action, identity)) return null;
+        if (!Enabled || !PhysicalWebNetworkState.ValidRequest(action, identity))
+            return Task.FromResult<JsonDocument?>(null);
+        var request = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { action = "physical-v1-" + action, uuid = identity }) + "\n");
+        return PhysicalExchangeAsync(request, timeout, cancellationToken);
+    }
+
+    private async Task<JsonDocument?> PhysicalExchangeAsync(
+        byte[] request, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (!Enabled || request.Length > 1025) return null;
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -184,8 +218,6 @@ public sealed class NetworkCommandBridge(IConfiguration configuration)
             using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             await socket.ConnectAsync(new UnixDomainSocketEndPoint(SocketPath), deadline.Token);
             using var stream = new NetworkStream(socket, ownsSocket: false);
-            var request = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { action = "physical-v1-" + action, uuid = identity }) + "\n");
-            if (request.Length > 1025) return null;
             await stream.WriteAsync(request, deadline.Token);
 
             // Bounded newline frame; reject a malformed/oversized response rather

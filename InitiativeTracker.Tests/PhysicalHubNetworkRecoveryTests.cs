@@ -24,6 +24,18 @@ public sealed class PhysicalHubNetworkRecoveryTests
         public int StateReads { get; private set; }
         public bool Accept { get; set; } = true;
         public List<(string Action, string? Uuid)> Calls { get; } = [];
+        public List<(string Ssid, string Password)> Credentials { get; } = [];
+        public int QrReads { get; private set; }
+        public Task<string?> ReadHotspotQrAsync(CancellationToken cancellationToken)
+        {
+            QrReads++;
+            return Task.FromResult<string?>("WIFI:T:WPA;S:Fixture;P:fixturepassword;;");
+        }
+        public Task<bool> StageWifiAsync(string ssid, string password, CancellationToken cancellationToken)
+        {
+            Credentials.Add((ssid, password));
+            return Task.FromResult(Accept);
+        }
 
         public Task<NetworkStatusService.Snapshot> ReadAsync(CancellationToken cancellationToken)
         {
@@ -233,6 +245,60 @@ public sealed class PhysicalHubNetworkRecoveryTests
         recovery.StateAvailable = true;
         await Follow(physical, await physical.Send(Route + "?handler=RecoverHotspot", Form(token)));
         Assert.Equal(("recover-hotspot", (string?)null), Assert.Single(recovery.Calls));
+        host.DeleteOnDispose();
+    }
+
+    [LinuxFact("Physical network handler integration uses the Linux HTTPS fixture.")]
+    public async Task CredentialEntryAndQrRemainPhysicalAndDoNotEchoOrSwitch()
+    {
+        var recovery = new Recovery { Hotspot = true };
+        using var host = Create(recovery);
+        using var physical = host.Client(physical: true);
+        using var remote = host.Client();
+        using var legacy = host.Client(physical: true, http: true);
+        const string secret = "NewFixturePass123";
+        var html = await (await physical.Send(Route)).Content.ReadAsStringAsync();
+        Assert.Contains("Save Wi-Fi (do not switch)", html);
+        Assert.Contains("type=\"password\"", html);
+        Assert.Contains("data-touch-keyboard", html);
+        Assert.Contains("data:image/svg+xml;base64,", html);
+        Assert.DoesNotContain("fixturepassword", html);
+        var token = await physical.Token(Route);
+        var reads = recovery.QrReads;
+        var legacyHtml = await (await legacy.Send(Route)).Content.ReadAsStringAsync();
+        Assert.DoesNotContain("data-touch-keyboard", legacyHtml);
+        Assert.DoesNotContain("Join the hub's private Wi-Fi", legacyHtml);
+        Assert.Equal(HttpStatusCode.NotFound, (await remote.Send(Route)).StatusCode);
+        Assert.Equal(reads, recovery.QrReads);
+        FormUrlEncodedContent Credentials(string password) => new(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = token, ["ssid"] = "Test network", ["password"] = password
+        });
+        foreach (var cookie in physical.Cookies)
+        {
+            remote.Cookies[cookie.Key] = cookie.Value;
+            legacy.Cookies[cookie.Key] = cookie.Value;
+        }
+        Assert.Equal(HttpStatusCode.NotFound, (await remote.Send(Route + "?handler=StageWifi", Credentials(secret))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await legacy.Send(Route + "?handler=StageWifi", Credentials(secret))).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await physical.Send(Route + "?handler=StageWifi", Credentials(secret), origin: false)).StatusCode);
+        Assert.Empty(recovery.Credentials);
+
+        var invalid = await Follow(physical, await physical.Send(Route + "?handler=StageWifi", Credentials("short")));
+        Assert.Contains("valid network name", invalid);
+        recovery.HotspotState = "pending";
+        await Follow(physical, await physical.Send(Route + "?handler=StageWifi", Credentials(secret)));
+        Assert.Empty(recovery.Credentials);
+        recovery.HotspotState = "completed";
+        var response = await physical.Send(Route + "?handler=StageWifi", Credentials(secret));
+        Assert.DoesNotContain(secret, response.Headers.Location!.ToString());
+        html = await Follow(physical, response);
+        Assert.Contains("Wi-Fi saved without switching", html);
+        Assert.DoesNotContain(secret, html);
+        Assert.Equal(("Test network", secret), Assert.Single(recovery.Credentials));
+        Assert.Empty(recovery.Calls);
+        await physical.Send(Route);
+        Assert.Single(recovery.Credentials);
         host.DeleteOnDispose();
     }
 

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace InitiativeTracker.Web.Services;
@@ -18,6 +19,14 @@ public sealed record PhysicalWebNetworkState(
     public bool HotspotSettled => HotspotState is "none" or "recovered" or "completed";
     public bool ReturnSettled => ReturnState is "none" or "confirmed" or "rolled_back";
     public bool Settled => HotspotSettled && ReturnSettled;
+    public bool CanStageWifi => Settled && IsHotspot && ReturnEnabled;
+
+    internal static bool ValidCredentials(string? ssid, string? password) =>
+        ssid is not null && Encoding.UTF8.GetByteCount(ssid) is >= 1 and <= 32 &&
+        !ssid.Any(char.IsControl) &&
+        password is not null &&
+        ((password.Length is >= 8 and <= 63 && password.All(c => c >= 32 && c <= 126)) ||
+         (password.Length == 64 && password.All(Uri.IsHexDigit)));
 
     internal static bool CanonicalId(string? value) =>
         Guid.TryParseExact(value, "D", out var id) && id.ToString("D") == value;

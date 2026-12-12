@@ -133,6 +133,37 @@ class PhysicalWebTests(unittest.TestCase):
             execute.assert_called_once()
             native.read_policy.assert_called_once_with()
 
+    def test_stage_wifi_exact_shape_and_native_dispatch(self):
+        credentials = {'ssid': 'Fixture Wi-Fi', 'password': 'fixture passphrase'}
+        native = Mock()
+        native.validate_credentials.return_value = credentials
+        native.dispatch.return_value = {'ok': True, 'saved': True, 'uuid': TRANSITION}
+        with patch.object(mod, 'physical_gate_armed', return_value=True), \
+             patch.object(mod, 'verified_physical_module', return_value=native):
+            self.assertEqual(self.handle(self.conn('physical-v1-stage-wifi', credentials)), native.dispatch.return_value)
+            native.validate_credentials.assert_called_once_with(credentials)
+            native.dispatch.assert_called_once_with('stage-wifi', credentials)
+        with patch.object(mod, 'physical_gate_armed', return_value=False), \
+             patch.object(mod, 'verified_physical_module') as loader:
+            with self.assertRaises(PermissionError):
+                self.handle(self.conn('physical-v1-stage-wifi', credentials))
+            loader.assert_not_called()
+
+    def test_stage_wifi_rejects_bad_fields_and_credentials(self):
+        for payload in (
+            None, {}, {'ssid': 'x', 'password': 'short'},
+            {'ssid': 'x', 'password': 'a' * 64, 'activate': True},
+            {'ssid': 'x' * 33, 'password': 'password00'},
+            {'ssid': 'x', 'password': 'z' * 64},
+            {'ssid': 'x\n', 'password': 'password00'},
+            {'ssid': 'x', 'password': 'password\n'},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(ValueError):
+                mod.parse_physical_request(self.raw('physical-v1-stage-wifi', payload))
+        valid = {'ssid': 'Fixture', 'password': 'a' * 64}
+        self.assertEqual(mod.parse_physical_request(self.raw('physical-v1-stage-wifi', valid)),
+                         ('stage-wifi', valid))
+
     def test_bounded_response_is_refused_not_truncated(self):
         conn = self.conn('physical-v1-snapshot')
         with patch.object(mod, 'handle', return_value={'ok': True, 'data': 'a' * mod.MAX_REPLY}):

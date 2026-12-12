@@ -25,6 +25,10 @@ public interface IPhysicalHubNetworkRecovery
     Task<PhysicalWebNetworkState?> ReadTransitionAsync(CancellationToken cancellationToken) =>
         Task.FromResult<PhysicalWebNetworkState?>(null);
     Task<(bool Success, string Message)> RunAsync(string action, string? uuid, CancellationToken cancellationToken);
+    Task<bool> StageWifiAsync(string ssid, string password, CancellationToken cancellationToken) =>
+        Task.FromResult(false);
+    Task<string?> ReadHotspotQrAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<string?>(null);
 }
 
 public sealed class PhysicalHubNetworkRecovery(
@@ -40,6 +44,13 @@ public sealed class PhysicalHubNetworkRecovery(
 
     public Task<PhysicalWebNetworkState?> ReadTransitionAsync(CancellationToken cancellationToken) =>
         Enabled ? bridge.ReadPhysicalStateAsync(cancellationToken) : Task.FromResult<PhysicalWebNetworkState?>(null);
+
+    public Task<bool> StageWifiAsync(string ssid, string password, CancellationToken cancellationToken) =>
+        Enabled && PhysicalWebNetworkState.ValidCredentials(ssid, password)
+            ? bridge.StagePhysicalWifiAsync(ssid, password, cancellationToken) : Task.FromResult(false);
+
+    public Task<string?> ReadHotspotQrAsync(CancellationToken cancellationToken) =>
+        Enabled ? bridge.GetHotspotJoinQrAsync(cancellationToken) : Task.FromResult<string?>(null);
 
     public Task<(bool Success, string Message)> RunAsync(string action, string? uuid,
         CancellationToken cancellationToken)

@@ -676,3 +676,36 @@ identity rejection, cancellation, unavailable state/no fallback, explicit
 disconnected recovery, POST redirect and read-only/remote authorization.
 Add typed snapshot parsing and eligibility fixtures. The .NET and Razor
 changes require exact-head CI and actual kiosk browser qualification.
+
+### Credential entry and local QR — draft increment
+
+CI on 00994d95 exposed CS0234: the neighboring Pages.SecureAccess
+namespace shadowed the SecureAccess header-helper type. The focused
+a56ff6c8 revision qualifies the reference globally; no header policy is
+relaxed. The previous failure remains part of the qualification record.
+
+Extend the separately root-gated protocol with exactly one credential
+operation, physical-v1-stage-wifi, using the pinned native validation,
+stable-hotspot eligibility and inactive unique-profile provisioner.
+No activation, password rotation, generic dispatch or legacy fallback.
+The existing web service sandbox cannot write NetworkManager profiles.
+Include an inactive example drop-in for the narrow required writable
+directory, NOT loaded or enabled by this source. Commission it only
+alongside a verified broker, root gate and migration/rollback procedure.
+Do not expand the installed legacy service's sandbox today.
+
+On the physical HTTPS page, use the existing local Wi-Fi QR mechanism
+and a masked credential form with a standalone touchscreen keyboard.
+The form requires a settled hotspot and uses POST/Redirect/GET, exact
+Origin, transport provenance and antiforgery. Passwords are not rendered,
+logged, put in URLs or persisted in app state; no automatic retry or
+activation. The temporary serialized byte buffer is cleared best effort;
+managed strings cannot promise secure memory erasure. The keyboard
+supports printable ASCII, selection edits, backspace, clear and password
+masking without network calls or browser storage. Extend root protocol,
+web authorization/credential and Node keyboard tests.
+
+Remaining: separately qualified inactive-hotspot password rotation,
+normal remote DM messaging, emergency presentation/no persistent floating
+controls, integrated browser and real Pi service/sandbox qualification,
+safe migration and offline/player/display acceptance. No live changes.

@@ -93,6 +93,16 @@ def parse_physical_request(data):
         raise ValueError('unexpected physical web fields')
     action = action[len(PHYSICAL_PREFIX):]
     value = obj['uuid']
+    if action == 'stage-wifi':
+        if (not isinstance(value, dict) or set(value) != {'ssid', 'password'}
+                or not isinstance(value['ssid'], str) or not isinstance(value['password'], str)):
+            raise ValueError('invalid credential request')
+        ssid, password = value['ssid'], value['password']
+        if (not 1 <= len(ssid.encode('utf-8')) <= 32 or not ssid.isprintable()
+                or not ((8 <= len(password) <= 63 and all(32 <= ord(c) <= 126 for c in password))
+                        or re.fullmatch(r'[0-9a-fA-F]{64}', password))):
+            raise ValueError('invalid WPA-Personal credentials')
+        return action, {'ssid': ssid, 'password': password}
     if action in PHYSICAL_NO_ID and value is None:
         return action, None
     if action in PHYSICAL_ID and isinstance(value, str) and UUID.fullmatch(value) and value == value.lower():
@@ -110,6 +120,10 @@ def physical_dispatch(action, identity):
     if action == 'snapshot' and identity is None:
         # No fresh scans, credentials, network mutations or implicit confirmation.
         return {'ok': True, 'state': native.status(), 'profiles': native.saved()}
+    if action == 'stage-wifi':
+        # The native handler validates again and stages a unique inactive
+        # profile only when the private hotspot is settled. No activation.
+        return native.dispatch('stage-wifi', native.validate_credentials(identity))
     if action in PHYSICAL_NO_ID[1:] and identity is None:
         return native.dispatch(action, None)
     if (action in PHYSICAL_ID and isinstance(identity, str) and UUID.fullmatch(identity)

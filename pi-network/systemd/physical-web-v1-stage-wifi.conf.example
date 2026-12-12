@@ -1,0 +1,6 @@
+# NOT loaded by systemd in the repository or by the current installer.
+# Separately commissioned drop-in for initiativetracker-network-bridge.service
+# only together with the reviewed physical-web-v1 root gate. Never apply to
+# an unqualified legacy broker; it would expand its writable paths.
+[Service]
+ReadWritePaths=/etc/NetworkManager/system-connections
