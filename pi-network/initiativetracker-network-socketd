@@ -1,5 +1,7 @@
 #!/usr/bin/python3 -I
-"""Root-only socket-activated broker. One request per connection; no credentials accepted."""
+"""Restricted resident web broker. One bounded request per connection.
+Existing application UID and action allowlist only; credentials are never logged.
+"""
 import json
 import os
 import pwd
@@ -8,19 +10,31 @@ import socket
 import struct
 import subprocess
 import sys
+import time
 
 HELPER = '/usr/local/libexec/initiativetracker/initiativetracker-web-network-bridge'
 SECRET_PATH = '/etc/initiativetracker/network/recovery-wifi.password'
 UUID = re.compile(r'^[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$')
 
 
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('duplicate request field')
+        result[key] = value
+    return result
+
+
 def parse_request(data):
     if len(data) > 1024:
         raise ValueError('oversized request')
-    obj = json.loads(data)
+    obj = json.loads(data, object_pairs_hook=unique_fields)
     if not isinstance(obj, dict) or set(obj) != {'action', 'uuid'}:
         raise ValueError('unexpected fields')
     action, value = obj['action'], obj['uuid']
+    if not isinstance(action, str):
+        raise ValueError('invalid action type')
     if action == 'hotspot-join-qr' and value is None:
         return ['hotspot-join-qr']
     if action == 'rotate-hotspot-password':
@@ -62,18 +76,22 @@ def private_hotspot_payload():
 
 
 def handle(conn):
-    conn.settimeout(45)
+    deadline = time.monotonic() + 3
     peer = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize('3i'))
     _, uid, _ = struct.unpack('3i', peer)
     if uid != pwd.getpwnam('initiativetracker').pw_uid:
         raise PermissionError('unauthorized peer')
     data = bytearray()
     while b'\n' not in data:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError('request deadline exceeded')
+        conn.settimeout(remaining)
         chunk = conn.recv(128)
         if not chunk:
             raise ValueError('incomplete request')
         data.extend(chunk)
-        if len(data) > 1024:
+        if len(data) > 1025:
             raise ValueError('oversized request')
     if data.index(b'\n') != len(data) - 1:
         raise ValueError('extra data')
@@ -82,7 +100,7 @@ def handle(conn):
         return {'ok': True, 'wifiQr': private_hotspot_payload()}
     if args[0].endswith(('initiativetracker-wifi-provision', 'initiativetracker-hotspot-password')):
         # Credentials are passed only via protected local Unix socket and subprocess stdin.
-        payload = json.loads(data[:-1].decode('utf-8'))['uuid']
+        payload = json.loads(data[:-1].decode('utf-8'), object_pairs_hook=unique_fields)['uuid']
         result = subprocess.run(args, input=json.dumps(payload), capture_output=True,
                                 text=True, timeout=20)
     else:
@@ -90,22 +108,40 @@ def handle(conn):
     return {'ok': result.returncode == 0}
 
 
+def serve_connection(conn):
+    """A refused, malformed or disconnected client must not end the listener."""
+    try:
+        response = handle(conn)
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+        # Log a fixed category only, never request bytes or controller output.
+        print('NETWORK_BRIDGE_REFUSED=' + type(exc).__name__, file=sys.stderr, flush=True)
+        response = {'ok': False}
+    try:
+        conn.settimeout(3)
+        conn.sendall((json.dumps(response) + '\n').encode('utf-8'))
+    except OSError:
+        pass
+
+
+def serve(server):
+    """One resident socket-activated process; no new privileges or actions.
+
+    Keep normal systemd failure/start-rate limits. The existing peer check,
+    fixed command allowlist and per-controller timeouts still apply to every
+    connection. Operations are serialized; never automatically replay a
+    command whose client has disconnected.
+    """
+    while True:
+        conn, _ = server.accept()
+        with conn:
+            serve_connection(conn)
+
+
 def main():
     if os.geteuid() != 0 or os.getenv('LISTEN_FDS') != '1' or int(os.getenv('LISTEN_PID', '0')) != os.getpid():
         raise SystemExit('socket activation as root required')
-    srv = socket.socket(fileno=3)
-    srv.settimeout(50)
-    # Keep the systemd socket active across daemon restarts; allow one request per activation.
-    with srv.accept()[0] as conn:
-        try:
-            response = handle(conn)
-        except (OSError, ValueError, PermissionError, json.JSONDecodeError, subprocess.TimeoutExpired) as exc:
-            print('NETWORK_BRIDGE_REFUSED=' + type(exc).__name__, file=sys.stderr)
-            response = {'ok': False}
-        try:
-            conn.sendall((json.dumps(response) + '\n').encode('utf-8'))
-        except OSError:
-            pass
+    with socket.socket(fileno=3) as server:
+        serve(server)
 
 
 if __name__ == '__main__':

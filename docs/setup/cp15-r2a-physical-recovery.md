@@ -549,3 +549,59 @@ command. Exact-head CI and actual device observation, controlled restart,
 update/transition deferral, runtime unit sandbox and rollback qualification
 remain required. The Wi-Fi association failure is a separate blocker;
 restarting the desktop is not assumed to correct it. Keep PR draft.
+
+## Normal network page integration — transport foundation
+
+The physical 0.1.7 baseline now has owner-observed passes for core native
+network switching, bidirectional rollback and cancellation, credential
+staging, disconnected recovery, offline phone HTTPS, normal boot, and
+application-independent recovery. A synthetic-generation watchdog test
+qualified the real guarded LightDM restart. Preserve those installed bytes
+and receipts until replacement candidates are separately qualified.
+
+The existing application-account web socket broker also exits after every
+request. It has the same lifecycle pattern that previously exhausted the
+physical broker's systemd service start limit. This is a source-review
+finding, not a new observed failure of the web socket on the hub.
+Make its listener resident with one bounded request per connection, an
+absolute request read deadline, duplicate-field rejection, and isolated
+refused/disconnected clients. Preserve current socket ownership/mode,
+application UID validation, fixed command allowlist, controller timeouts,
+credential response behavior and service sandbox. No new root action,
+remote access, native socket permissions or service rate-limit relaxation
+is introduced in this increment. Test 60 consecutive requests through one
+listener and recovery from bad input and disconnected clients. Existing
+legacy web actions remain unchanged; this transport fix does not claim
+exact-transition parity.
+
+Next integration stages:
+
+1. Define a bounded exact-state protocol for the normal physical Network
+   Status page. Reuse the tested controller identities and eligibility
+   rules for status, confirmation, cancellation, staging and disconnected
+   recovery. A read-only status must not scan or mutate networks. Distinguish
+   active AP from client reachability, show broadcast SSID and useful
+   confirmation deadline. No implicit confirmation or stale operation
+   replay. Any additional delegation to the existing application account
+   must be explicit, root-gated and separately reviewed; the normal web
+   account must not gain access to the independent native socket.
+2. Integrate a touch-friendly page at /setup/network-status, retaining the
+   existing Hub Setup link and clear Back to Hub Setup navigation. Provide
+   saved-network selection, masked credential entry, hotspot QR, password
+   controls and pending-operation status. Preserve trusted HTTPS, actual
+   local connection provenance, exact Origin, antiforgery and no-store
+   behavior. Remote DM/player/display must not acquire physical authority.
+3. Remove persistent floating controls only after page parity is qualified.
+   Preserve an independent native emergency screen on application/TLS
+   failure and a deliberate physically accessible route when the browser
+   itself is unusable. A health endpoint alone cannot establish GUI
+   responsiveness. Qualify that route on the real touchscreen rather than
+   assume an untested gesture or hidden control works. Keep the watchdog
+   independent and leave the current fallback unchanged until then.
+4. Qualify exact-head source, browser/authorization regressions, real
+   Pi service lifecycles, controlled startup without available saved
+   Wi-Fi, and player/DM/display connectivity. Review integration scope,
+   rollback receipts and release candidate before any live app upgrade.
+
+This increment is draft source only. The physical console, desktop
+handoff, watchdog, web page and installed Pi configuration are unchanged.
