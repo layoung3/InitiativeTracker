@@ -709,3 +709,12 @@ Remaining: separately qualified inactive-hotspot password rotation,
 normal remote DM messaging, emergency presentation/no persistent floating
 controls, integrated browser and real Pi service/sandbox qualification,
 safe migration and offline/player/display acceptance. No live changes.
+
+The namespace-corrected revision a56ff6c8 passed the Windows build/tests,
+while both browser qualification workflows identified a read-only heading
+regression (the existing physical status page test waited for the exact
+`Hub network status` heading). Preserve that established read-only heading
+when no exact-state command snapshot is available. The existing browser
+assertions, including the absence of mutation forms in read-only mode,
+are unchanged. Exact-head qualification of the credential increment and
+this correction is still required.
