@@ -9,12 +9,19 @@ public sealed class PhysicalHubNetworkRecoveryTests
 {
     private const string Route = "/setup/network-status";
     private const string SavedUuid = "12345678-1234-1234-1234-123456789abc";
+    private const string PendingUuid = "a2345678-1234-1234-1234-123456789abc";
 
     private sealed class Recovery : IPhysicalHubNetworkRecovery
     {
         public bool Enabled { get; set; } = true;
         public bool Hotspot { get; set; }
+        public bool Disconnected { get; set; }
+        public bool StateAvailable { get; set; } = true;
+        public string HotspotState { get; set; } = "completed";
+        public string ReturnState { get; set; } = "confirmed";
+        public string? TransitionId { get; set; } = PendingUuid;
         public int Reads { get; private set; }
+        public int StateReads { get; private set; }
         public bool Accept { get; set; } = true;
         public List<(string Action, string? Uuid)> Calls { get; } = [];
 
@@ -25,6 +32,21 @@ public sealed class PhysicalHubNetworkRecoveryTests
                 "wlan0", Hotspot ? "InitiativeTracker-Recovery" : "Fixture Wi-Fi",
                 Hotspot ? "10.84.0.1" : "192.168.4.1", true, true, [], null,
                 [new("Fixture Wi-Fi", SavedUuid)], true));
+        }
+
+        public Task<PhysicalWebNetworkState?> ReadTransitionAsync(CancellationToken cancellationToken)
+        {
+            StateReads++;
+            if (!StateAvailable) return Task.FromResult<PhysicalWebNetworkState?>(null);
+            var deadline = DateTimeOffset.UtcNow.AddMinutes(3);
+            return Task.FromResult<PhysicalWebNetworkState?>(new PhysicalWebNetworkState(
+                Disconnected ? "--" : Hotspot ? "InitiativeTracker-Recovery" : "Fixture Wi-Fi",
+                HotspotState, ReturnState, true, true,
+                HotspotState == "pending" ? TransitionId : null,
+                ReturnState == "pending" ? TransitionId : null,
+                HotspotState == "pending" ? deadline : null,
+                ReturnState == "pending" ? deadline : null,
+                [new("Fixture Wi-Fi", SavedUuid)]));
         }
 
         public Task<(bool Success, string Message)> RunAsync(string action, string? uuid,
@@ -42,11 +64,20 @@ public sealed class PhysicalHubNetworkRecoveryTests
             services.AddSingleton<IPhysicalHubNetworkRecovery>(recovery);
         });
 
-    private static FormUrlEncodedContent Form(string token, string? uuid = null)
+    private static FormUrlEncodedContent Form(string token, string? uuid = null, string? transitionId = null)
     {
         var values = new Dictionary<string, string> { ["__RequestVerificationToken"] = token };
         if (uuid is not null) values["savedUuid"] = uuid;
+        if (transitionId is not null) values["transitionId"] = transitionId;
         return new(values);
+    }
+
+    private static async Task<string> Follow(SecureAccessWebTests.Session screen, HttpResponseMessage response)
+    {
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.NotNull(response.Headers.Location);
+        Assert.StartsWith(Route, response.Headers.Location!.ToString(), StringComparison.Ordinal);
+        return await (await screen.Send(response.Headers.Location.ToString())).Content.ReadAsStringAsync();
     }
 
     [LinuxFact("Physical network handler integration uses the Linux HTTPS fixture.")]
@@ -58,28 +89,41 @@ public sealed class PhysicalHubNetworkRecoveryTests
         var html = await (await screen.Send(Route)).Content.ReadAsStringAsync();
         Assert.Contains("Switch to private hotspot", html);
         Assert.Contains("Back to Hub Setup", html);
+        Assert.DoesNotContain("Keep private hotspot", html);
         var token = await screen.Token(Route);
-        Assert.Equal(HttpStatusCode.OK,
-            (await screen.Send(Route + "?handler=BeginHotspot", Form(token))).StatusCode);
+        await Follow(screen, await screen.Send(Route + "?handler=BeginHotspot", Form(token)));
         Assert.Equal(("begin-hotspot", (string?)null), Assert.Single(recovery.Calls));
 
         recovery.Hotspot = true;
+        recovery.HotspotState = "pending";
+        html = await (await screen.Send(Route)).Content.ReadAsStringAsync();
+        Assert.Contains("Keep private hotspot", html);
+        Assert.Contains("Cancel hotspot switch", html);
+        Assert.Contains(PendingUuid, html);
+        Assert.Contains("Hotspot deadline", html);
+        Assert.DoesNotContain("Connect to saved Wi-Fi", html);
+        token = await screen.Token(Route);
+        await Follow(screen, await screen.Send(Route + "?handler=ConfirmHotspot", Form(token, transitionId: PendingUuid)));
+
+        recovery.HotspotState = "completed";
         html = await (await screen.Send(Route)).Content.ReadAsStringAsync();
         Assert.Contains("Connect to saved Wi-Fi", html);
         Assert.Contains(SavedUuid, html);
         token = await screen.Token(Route);
-        Assert.Equal(HttpStatusCode.OK,
-            (await screen.Send(Route + "?handler=ConfirmHotspot", Form(token))).StatusCode);
-        Assert.Equal(HttpStatusCode.OK,
-            (await screen.Send(Route + "?handler=BeginReturn", Form(token, SavedUuid))).StatusCode);
+        await Follow(screen, await screen.Send(Route + "?handler=BeginReturn", Form(token, SavedUuid)));
+
         recovery.Hotspot = false;
-        Assert.Equal(HttpStatusCode.OK,
-            (await screen.Send(Route + "?handler=ConfirmReturn", Form(token))).StatusCode);
+        recovery.ReturnState = "pending";
+        token = await screen.Token(Route);
+        await Follow(screen, await screen.Send(Route + "?handler=ConfirmReturn", Form(token, transitionId: PendingUuid)));
         Assert.Equal(new (string, string?)[]
         {
-            ("begin-hotspot", null), ("confirm-hotspot", null),
-            ("begin-return", SavedUuid), ("confirm-return", null)
+            ("begin-hotspot", null), ("confirm-hotspot", PendingUuid),
+            ("begin-return", SavedUuid), ("confirm-return", PendingUuid)
         }, recovery.Calls);
+        // GET/refresh never resubmits a mutation.
+        await screen.Send(Route);
+        Assert.Equal(4, recovery.Calls.Count);
         host.DeleteOnDispose();
     }
 
@@ -96,7 +140,9 @@ public sealed class PhysicalHubNetworkRecoveryTests
         Assert.Contains("Read-only information on the physical hub", legacyHtml);
         Assert.DoesNotContain("Switch to private hotspot", legacyHtml);
         Assert.DoesNotContain(SavedUuid, legacyHtml);
+        Assert.Equal(0, recovery.StateReads);
         var token = await physical.Token(Route);
+        var reads = recovery.StateReads;
         remote.Client.DefaultRequestHeaders.Add("X-Forwarded-For", "127.0.0.1");
         remote.Client.DefaultRequestHeaders.Add("X-Forwarded-Proto", "https");
         Assert.Equal(HttpStatusCode.NotFound, (await remote.Send(Route)).StatusCode);
@@ -115,6 +161,7 @@ public sealed class PhysicalHubNetworkRecoveryTests
         Assert.Equal(HttpStatusCode.BadRequest,
             (await physical.Send(Route + "?handler=BeginHotspot", new FormUrlEncodedContent([]))).StatusCode);
         Assert.Empty(recovery.Calls);
+        Assert.Equal(reads, recovery.StateReads);
         host.DeleteOnDispose();
     }
 
@@ -128,8 +175,7 @@ public sealed class PhysicalHubNetworkRecoveryTests
         foreach (var uuid in new[] { "not-a-uuid", Guid.NewGuid().ToString("D") })
         {
             var reply = await physical.Send(Route + "?handler=BeginReturn", Form(token, uuid));
-            Assert.Equal(HttpStatusCode.OK, reply.StatusCode);
-            Assert.Contains("not available for the current connection", await reply.Content.ReadAsStringAsync());
+            Assert.Contains("not available for the current connection", await Follow(physical, reply));
         }
         await physical.Send(Route + "?handler=BeginHotspot", Form(token));
         Assert.Empty(recovery.Calls);
@@ -140,9 +186,53 @@ public sealed class PhysicalHubNetworkRecoveryTests
         recovery.Enabled = true;
         recovery.Accept = false;
         var refused = await physical.Send(Route + "?handler=BeginReturn", Form(token, SavedUuid));
-        Assert.Equal(HttpStatusCode.OK, refused.StatusCode);
-        Assert.Contains("controller refused", await refused.Content.ReadAsStringAsync());
+        Assert.Contains("controller refused", await Follow(physical, refused));
         Assert.Single(recovery.Calls);
+        host.DeleteOnDispose();
+    }
+
+    [LinuxFact("Physical network handler integration uses the Linux HTTPS fixture.")]
+    public async Task ExactCancellationRejectsStaleAndMissingTransitionIdentities()
+    {
+        var recovery = new Recovery { Hotspot = true, HotspotState = "pending" };
+        using var host = Create(recovery);
+        using var physical = host.Client(physical: true);
+        var token = await physical.Token(Route);
+        foreach (var wrong in new string?[] { null, SavedUuid, PendingUuid.ToUpperInvariant() })
+        {
+            var result = await physical.Send(Route + "?handler=CancelHotspot", Form(token, transitionId: wrong));
+            Assert.Contains("not available", await Follow(physical, result));
+        }
+        await Follow(physical, await physical.Send(Route + "?handler=BeginReturn", Form(token, SavedUuid)));
+        Assert.Empty(recovery.Calls);
+        await Follow(physical, await physical.Send(Route + "?handler=CancelHotspot", Form(token, transitionId: PendingUuid)));
+        recovery.HotspotState = "completed";
+        recovery.ReturnState = "pending";
+        recovery.Hotspot = false;
+        await Follow(physical, await physical.Send(Route + "?handler=CancelReturn", Form(token, transitionId: PendingUuid)));
+        Assert.Equal(new (string, string?)[] { ("cancel-hotspot", PendingUuid), ("cancel-return", PendingUuid) }, recovery.Calls);
+        host.DeleteOnDispose();
+    }
+
+    [LinuxFact("Physical network handler integration uses the Linux HTTPS fixture.")]
+    public async Task UnavailableExactStateNeverFallsBackAndDisconnectedRecoveryIsExplicit()
+    {
+        var recovery = new Recovery { Disconnected = true };
+        using var host = Create(recovery);
+        using var physical = host.Client(physical: true);
+        var html = await (await physical.Send(Route)).Content.ReadAsStringAsync();
+        Assert.Contains("Start private hotspot", html);
+        Assert.DoesNotContain("Switch to private hotspot", html);
+        var token = await physical.Token(Route);
+        recovery.StateAvailable = false;
+        html = await (await physical.Send(Route)).Content.ReadAsStringAsync();
+        Assert.Contains("Exact network controller unavailable", html);
+        Assert.DoesNotContain("Start private hotspot", html);
+        await Follow(physical, await physical.Send(Route + "?handler=RecoverHotspot", Form(token)));
+        Assert.Empty(recovery.Calls);
+        recovery.StateAvailable = true;
+        await Follow(physical, await physical.Send(Route + "?handler=RecoverHotspot", Form(token)));
+        Assert.Equal(("recover-hotspot", (string?)null), Assert.Single(recovery.Calls));
         host.DeleteOnDispose();
     }
 

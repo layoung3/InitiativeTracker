@@ -650,3 +650,29 @@ legacy compatibility/conflict refusal, peer identity, bounded response,
 native policy and version pin, read-only snapshot and exact dispatch/refusal.
 Actual service sandbox, native/web coexistence and complete web-page tests
 remain required. No installed changes, release or merge.
+
+### Draft physical page switching parity
+
+Wire /setup/network-status to the separate gated exact-state protocol.
+Use a bounded newline-framed socket response and validated typed snapshot;
+show pending identities only on the authorized physical HTTPS page and
+send them back with confirm/cancel. Re-read state on every mutation and
+let the root controller revalidate target and identity under its locks.
+Legacy HTTP remains read-only; unavailable exact-state never falls back to
+legacy mutations. Preserve actual local transport checks, exact Origin,
+antiforgery and no-store policy. Use POST/Redirect/GET with only a fixed
+nonsecret result code; refreshing the page does not replay a command.
+The active profile and IP are not treated as evidence of remote reachability.
+
+The draft page covers hotspot begin, disconnected hotspot recovery,
+saved-network selection, exact confirmation and cancellation, and UTC
+deadlines; use existing Setup QR for now. Credential staging, hotspot
+password management, touch keyboard, remote-DM read-only messaging and
+the final native emergency presentation are separate remaining work.
+Do not arm the root gate or replace installed controls yet.
+
+Update physical HTTPS fixture tests for exact identity, stale/missing
+identity rejection, cancellation, unavailable state/no fallback, explicit
+disconnected recovery, POST redirect and read-only/remote authorization.
+Add typed snapshot parsing and eligibility fixtures. The .NET and Razor
+changes require exact-head CI and actual kiosk browser qualification.

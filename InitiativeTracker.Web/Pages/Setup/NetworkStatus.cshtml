@@ -1,72 +1,156 @@
 @page "/setup/network-status"
 @model InitiativeTracker.Web.Pages.Setup.NetworkStatusModel
 @{
-    ViewData["Title"] = "Physical Hub Network";
+    ViewData["Title"] = "Hub Network";
+    var state = Model.Transition;
 }
 <div class="container py-3" style="max-width:760px">
     <header class="d-flex justify-content-between align-items-center flex-wrap gap-2 mb-3">
         <div>
-            <h1 class="h3 mb-1">@(Model.CommandsEnabled ? "Hub network" : "Hub network status")</h1>
-            <p class="text-body-secondary mb-0">@(Model.CommandsEnabled ? "Manage the connection from the physical hub." : "Read-only information on the physical hub.")</p>
+            <h1 class="h3 mb-1">Hub Network</h1>
+            <p class="text-body-secondary mb-0">@(state is null ? "Read-only information on the physical hub." : "Manage Wi-Fi from this physical hub.")</p>
         </div>
-        <a href="/setup" class="btn btn-lg btn-primary" style="min-height:48px">Back to Hub Setup</a>
+        <a href="/setup" class="btn btn-lg btn-outline-primary" style="min-height:48px">Back to Hub Setup</a>
     </header>
     <section class="card mb-3"><div class="card-body">
         <h2 class="h5">Current connection</h2>
         <dl class="row mb-0">
             <dt class="col-sm-4">Interface</dt><dd class="col-sm-8">@Model.Status.InterfaceName</dd>
-            <dt class="col-sm-4">Connection</dt><dd class="col-sm-8">@Model.Status.Connection</dd>
-            <dt class="col-sm-4">IPv4</dt><dd class="col-sm-8">@(Model.Status.Ipv4 ?? "No Wi-Fi address")</dd>
-            <dt class="col-sm-4">Connected</dt><dd class="col-sm-8">@(Model.Status.IsConnected ? "Yes" : "No")</dd>
+            <dt class="col-sm-4">Connection</dt><dd class="col-sm-8">@(state?.IsHotspot == true ? "Private hotspot" : state?.IsDisconnected == true ? "Disconnected" : state?.Active ?? Model.Status.Connection)</dd>
+            <dt class="col-sm-4">Wi-Fi IPv4</dt><dd class="col-sm-8">@(Model.Status.Ipv4 ?? "No Wi-Fi address")</dd>
         </dl>
+        <p class="small text-body-secondary mt-2 mb-0">An active profile or IP address does not prove that another device can join or reach the game.</p>
         @if (Model.Status.Message is not null)
         {
             <p class="alert alert-info mt-3 mb-0" role="status">@Model.Status.Message</p>
         }
     </div></section>
+
     @if (Model.CommandResult is not null)
     {
         <p class="alert @(Model.CommandSucceeded ? "alert-info" : "alert-warning")" role="status">@Model.CommandResult</p>
     }
-    <div class="d-flex flex-wrap gap-2 mb-3">
-        <a href="/setup/network-status" class="btn btn-lg btn-outline-primary" style="min-height:48px">Refresh status</a>
-    </div>
-    @if (Model.CommandsEnabled)
+    <a href="/setup/network-status" class="btn btn-lg btn-outline-primary mb-3" style="min-height:48px">Refresh status</a>
+
+    @if (state is not null)
     {
-        <section class="card mb-3"><div class="card-body">
-            <h2 class="h5">Switch networks</h2>
-            <p>Switching networks can temporarily disconnect player and display devices. Confirm only after checking the intended connection. Unconfirmed switches are handled by the existing recovery timers.</p>
-            @if (Model.IsHotspot)
-            {
-                <form method="post" asp-page-handler="BeginReturn" class="mb-3">
-                    <label for="savedUuid" class="form-label">Saved Wi-Fi network</label>
-                    <select id="savedUuid" name="savedUuid" class="form-select form-select-lg mb-2" required>
-                        <option value="">Choose a saved network</option>
-                        @foreach (var network in Model.Status.SavedNetworks)
+        @if (!state.Settled)
+        {
+            <section class="card border-warning mb-3"><div class="card-body">
+                <h2 class="h5">Network transition</h2>
+                <dl class="row mb-2">
+                    <dt class="col-sm-4">Hotspot</dt><dd class="col-sm-8">@state.HotspotState</dd>
+                    <dt class="col-sm-4">Saved Wi-Fi</dt><dd class="col-sm-8">@state.ReturnState</dd>
+                    @if (state.HotspotDeadlineUtc is { } hotspotDeadline)
+                    {
+                        <dt class="col-sm-4">Hotspot deadline</dt><dd class="col-sm-8">@hotspotDeadline.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</dd>
+                    }
+                    @if (state.ReturnDeadlineUtc is { } returnDeadline)
+                    {
+                        <dt class="col-sm-4">Wi-Fi deadline</dt><dd class="col-sm-8">@returnDeadline.ToString("yyyy-MM-dd HH:mm:ss 'UTC'")</dd>
+                    }
+                </dl>
+                <p>Confirm only after checking the intended connection. If left unconfirmed, the independent recovery timer will attempt rollback.</p>
+                <div class="d-flex flex-wrap gap-2">
+                    @if (state.Allows("confirm-hotspot", state.HotspotTransitionId))
+                    {
+                        <form method="post" asp-page-handler="ConfirmHotspot">
+                            <input type="hidden" name="transitionId" value="@state.HotspotTransitionId" />
+                            <button type="submit" class="btn btn-lg btn-success" style="min-height:48px">Keep private hotspot</button>
+                        </form>
+                    }
+                    @if (state.Allows("cancel-hotspot", state.HotspotTransitionId))
+                    {
+                        <form method="post" asp-page-handler="CancelHotspot">
+                            <input type="hidden" name="transitionId" value="@state.HotspotTransitionId" />
+                            <button type="submit" class="btn btn-lg btn-outline-warning" style="min-height:48px">Cancel hotspot switch</button>
+                        </form>
+                    }
+                    @if (state.Allows("confirm-return", state.ReturnTransitionId))
+                    {
+                        <form method="post" asp-page-handler="ConfirmReturn">
+                            <input type="hidden" name="transitionId" value="@state.ReturnTransitionId" />
+                            <button type="submit" class="btn btn-lg btn-success" style="min-height:48px">Keep saved Wi-Fi</button>
+                        </form>
+                    }
+                    @if (state.Allows("cancel-return", state.ReturnTransitionId))
+                    {
+                        <form method="post" asp-page-handler="CancelReturn">
+                            <input type="hidden" name="transitionId" value="@state.ReturnTransitionId" />
+                            <button type="submit" class="btn btn-lg btn-outline-warning" style="min-height:48px">Return to private hotspot</button>
+                        </form>
+                    }
+                </div>
+                <p class="small text-body-secondary mt-2 mb-0">If no operation is available, refresh or allow independent recovery to finish.</p>
+            </div></section>
+        }
+        else
+        {
+            <section class="card mb-3"><div class="card-body">
+                <h2 class="h5">Private hotspot</h2>
+                @if (state.IsHotspot)
+                {
+                    <p>Private hotspot active. Scan the Wi-Fi QR on Hub Setup to join.</p>
+                }
+                else if (state.Allows("begin-hotspot"))
+                {
+                    <p>Switching temporarily disconnects other devices. Confirm the private hotspot within the recovery window.</p>
+                    <form method="post" asp-page-handler="BeginHotspot">
+                        <button type="submit" class="btn btn-lg btn-primary" style="min-height:48px">Switch to private hotspot</button>
+                    </form>
+                }
+                else if (state.Allows("recover-hotspot"))
+                {
+                    <p>Wi-Fi is disconnected. Start the private hotspot to recover local access.</p>
+                    <form method="post" asp-page-handler="RecoverHotspot">
+                        <button type="submit" class="btn btn-lg btn-primary" style="min-height:48px">Start private hotspot</button>
+                    </form>
+                }
+                else
+                {
+                    <p class="text-body-secondary mb-0">Hotspot recovery is unavailable. Check the independent recovery interface.</p>
+                }
+            </div></section>
+            <section class="card mb-3"><div class="card-body">
+                <h2 class="h5">Saved Wi-Fi networks</h2>
+                @if (state.SavedNetworks.Count == 0)
+                {
+                    <p class="text-body-secondary mb-0">No saved client Wi-Fi profiles.</p>
+                }
+                else if (state.SavedNetworks.Any(n => state.Allows("begin-return", n.Uuid)))
+                {
+                    <p>Choose the intended network. The hub returns to the private hotspot if this switch is not confirmed.</p>
+                    <form method="post" asp-page-handler="BeginReturn">
+                        <label for="savedUuid" class="form-label">Saved Wi-Fi network</label>
+                        <select id="savedUuid" name="savedUuid" class="form-select form-select-lg mb-2" required>
+                            <option value="">Choose a saved network</option>
+                            @foreach (var network in state.SavedNetworks.Where(n => state.Allows("begin-return", n.Uuid)))
+                            {
+                                <option value="@network.Uuid">@network.Name (@network.Uuid.Substring(network.Uuid.Length - 8))</option>
+                            }
+                        </select>
+                        <button type="submit" class="btn btn-lg btn-primary" style="min-height:48px">Connect to saved Wi-Fi</button>
+                    </form>
+                }
+                else
+                {
+                    <ul class="mb-2">
+                        @foreach (var network in state.SavedNetworks)
                         {
-                            <option value="@network.Uuid">@network.Name</option>
+                            <li>@network.Name</li>
                         }
-                    </select>
-                    <button class="btn btn-lg btn-primary" type="submit" style="min-height:48px" disabled="@(Model.Status.SavedNetworks.Count == 0)">Connect to saved Wi-Fi</button>
-                </form>
-                <form method="post" asp-page-handler="ConfirmHotspot">
-                    <button class="btn btn-lg btn-outline-success" type="submit" style="min-height:48px" disabled="@(!Model.Status.IsConnected)">Confirm private hotspot</button>
-                </form>
-            }
-            else
-            {
-                <form method="post" asp-page-handler="BeginHotspot" class="mb-3">
-                    <button class="btn btn-lg btn-primary" type="submit" style="min-height:48px" disabled="@(!Model.Status.IsConnected)">Switch to private hotspot</button>
-                </form>
-                <form method="post" asp-page-handler="ConfirmReturn">
-                    <button class="btn btn-lg btn-outline-success" type="submit" style="min-height:48px" disabled="@(!Model.Status.IsConnected)">Confirm saved Wi-Fi</button>
-                </form>
-            }
-            <p class="small text-body-secondary mt-3 mb-0">Refresh to check the active connection. A controller confirmation does not prove that remote phones can reach the game.</p>
-        </div></section>
+                    </ul>
+                    <p class="small text-body-secondary mb-0">Switch to the private hotspot before connecting to another saved Wi-Fi network.</p>
+                }
+            </div></section>
+        }
+        @if (!state.HotspotEnabled || !state.ReturnEnabled)
+        {
+            <p class="alert alert-warning">Some recovery controls are disabled.</p>
+        }
     }
     else
     {
-        <p class="small text-body-secondary">Network controls require the trusted HTTPS physical screen and explicitly enabled physical network management. This read-only page never initiates a scan or changes the active connection.</p>
+        <p class="alert alert-info">@(Model.CommandsEnabled ? "Exact network controller unavailable. Use independent recovery; no legacy command will be attempted." : "Network controls require the trusted HTTPS physical screen and explicitly enabled physical network management. This page is read-only.")</p>
     }
 </div>

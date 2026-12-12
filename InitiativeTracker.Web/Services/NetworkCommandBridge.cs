@@ -147,4 +147,69 @@ public sealed class NetworkCommandBridge(IConfiguration configuration)
             return (false, "Network bridge is unavailable or timed out.");
         }
     }
+
+    // The versioned exact-state protocol has no fallback to legacy mutations.
+    // Its additional root-side gate is independent from this app configuration.
+    public async Task<PhysicalWebNetworkState?> ReadPhysicalStateAsync(CancellationToken cancellationToken)
+    {
+        using var response = await PhysicalRequestAsync("snapshot", null, TimeSpan.FromSeconds(55), cancellationToken);
+        return response is null ? null : PhysicalWebNetworkState.Parse(response.RootElement);
+    }
+
+    public async Task<(bool Success, string Message)> RunPhysicalAsync(
+        string action, string? identity, CancellationToken cancellationToken)
+    {
+        if (action == "snapshot" || !PhysicalWebNetworkState.ValidRequest(action, identity))
+            return (false, "Invalid physical network operation.");
+        using var response = await PhysicalRequestAsync(action, identity, TimeSpan.FromSeconds(125), cancellationToken);
+        if (response is null) return (false, "Physical controller unavailable.");
+        var reply = response.RootElement;
+        if (reply.ValueKind != JsonValueKind.Object ||
+            !reply.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
+            return (false, "Physical controller refused the operation.");
+        if (action.StartsWith("begin-", StringComparison.Ordinal) &&
+            (!reply.TryGetProperty("requested", out var requested) || requested.ValueKind != JsonValueKind.True))
+            return (false, "Switch receipt unavailable.");
+        return (true, "Physical controller acknowledged the operation.");
+    }
+
+    private async Task<JsonDocument?> PhysicalRequestAsync(
+        string action, string? identity, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (!Enabled || !PhysicalWebNetworkState.ValidRequest(action, identity)) return null;
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(timeout);
+            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(SocketPath), deadline.Token);
+            using var stream = new NetworkStream(socket, ownsSocket: false);
+            var request = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { action = "physical-v1-" + action, uuid = identity }) + "\n");
+            if (request.Length > 1025) return null;
+            await stream.WriteAsync(request, deadline.Token);
+
+            // Bounded newline frame; reject a malformed/oversized response rather
+            // than truncate it or let a StreamReader allocate an unbounded line.
+            using var bytes = new MemoryStream();
+            var buffer = new byte[4096];
+            while (true)
+            {
+                var count = await stream.ReadAsync(buffer.AsMemory(), deadline.Token);
+                if (count == 0) return null;
+                var line = Array.IndexOf(buffer, (byte)'\n', 0, count);
+                if (line >= 0 && line != count - 1) return null;
+                var length = line < 0 ? count : line;
+                if (bytes.Length + length > 32767) return null;
+                bytes.Write(buffer, 0, length);
+                if (line >= 0) return JsonDocument.Parse(bytes.ToArray());
+            }
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException
+            or JsonException or InvalidOperationException)
+        {
+            // No automatic retry of a command: its outcome may be uncertain.
+            return null;
+        }
+    }
+
 }

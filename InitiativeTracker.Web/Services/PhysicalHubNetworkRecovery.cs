@@ -17,11 +17,13 @@ public static class PhysicalHubPageAccess
         BothLoopback(context) && origin.Enabled && origin.Physical(context);
 }
 
-/// <summary>Only the existing restricted bridge is used. No new root commands or socket permissions.</summary>
+/// <summary>Exact-state web protocol on the existing restricted application socket.</summary>
 public interface IPhysicalHubNetworkRecovery
 {
     bool Enabled { get; }
     Task<NetworkStatusService.Snapshot> ReadAsync(CancellationToken cancellationToken);
+    Task<PhysicalWebNetworkState?> ReadTransitionAsync(CancellationToken cancellationToken) =>
+        Task.FromResult<PhysicalWebNetworkState?>(null);
     Task<(bool Success, string Message)> RunAsync(string action, string? uuid, CancellationToken cancellationToken);
 }
 
@@ -36,11 +38,14 @@ public sealed class PhysicalHubNetworkRecovery(
     public Task<NetworkStatusService.Snapshot> ReadAsync(CancellationToken cancellationToken) =>
         status.GetAsync(cancellationToken);
 
+    public Task<PhysicalWebNetworkState?> ReadTransitionAsync(CancellationToken cancellationToken) =>
+        Enabled ? bridge.ReadPhysicalStateAsync(cancellationToken) : Task.FromResult<PhysicalWebNetworkState?>(null);
+
     public Task<(bool Success, string Message)> RunAsync(string action, string? uuid,
         CancellationToken cancellationToken)
     {
-        if (!Enabled || action is not ("begin-hotspot" or "confirm-hotspot" or "begin-return" or "confirm-return"))
+        if (!Enabled || action == "snapshot" || !PhysicalWebNetworkState.ValidRequest(action, uuid))
             return Task.FromResult((false, "Physical network command unavailable."));
-        return bridge.RunAsync(action, uuid, cancellationToken);
+        return bridge.RunPhysicalAsync(action, uuid, cancellationToken);
     }
 }
