@@ -1,0 +1,303 @@
+#!/usr/bin/python3 -I
+"""Opt-in hub-only touchscreen re-enumeration recovery.
+
+Observe a commissioned USB touchscreen, not arbitrary GUI responsiveness.
+No web endpoint, network change, application restart or reboot. A stable new
+device generation under the same compositor is grounds for one guarded
+LightDM restart. The default policy is observation-only. No live commissioning
+or installation is performed by this source.
+"""
+import fcntl
+import json
+import math
+import os
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+import pwd
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+POLICY = Path('/etc/initiativetracker/touch-recovery.json')
+CONSOLE_POLICY = Path('/etc/initiativetracker/network/physical-console.json')
+NETWORK = Path('/var/lib/initiativetracker-network')
+STATE = Path('/var/lib/initiativetracker-desktop-recovery/state.json')
+LIGHTDM = 'lightdm.service'
+SOCKET = 'initiativetracker-physical-console.socket'
+STABLE_SECONDS = 20
+MAX_SAMPLE_GAP = 35
+COOLDOWN_SECONDS = 300
+MAX_RESTARTS = 2
+JOURNALS = {'transition.json': ('completed', 'recovered'),
+            'return-transition.json': ('confirmed', 'rolled_back', 'failed')}
+UPDATERS = (b'/usr/local/bin/initiativetracker-check-update',
+            b'/usr/local/sbin/initiativetracker-install-update')
+
+
+def protected_dir(path, sticky=False):
+    for item in (path, *path.parents):
+        info = item.lstat()
+        sticky_lock = sticky and item == Path('/run/lock') and stat.S_IMODE(info.st_mode) == 0o1777
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or (info.st_mode & 0o022 and not sticky_lock):
+            raise PermissionError('untrusted directory')
+
+
+def read_json(path, missing=False):
+    protected_dir(path.parent)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        if missing:
+            return None
+        raise
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or (info.st_uid, info.st_gid) != (0, 0)
+                or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1 or info.st_size > 16384):
+            raise PermissionError('untrusted state or policy')
+        raw = stream.read(16385)
+    if len(raw) > 16384:
+        raise ValueError('oversized state or policy')
+    return json.loads(raw)
+
+
+def write_state(data):
+    protected_dir(STATE.parent)
+    fd, name = tempfile.mkstemp(prefix='.touch-recovery-', dir=STATE.parent)
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write((json.dumps(data, sort_keys=True) + '\n').encode())
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, STATE)
+        directory = os.open(STATE.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+    finally:
+        if os.path.lexists(name):
+            os.unlink(name)
+
+
+def load_policy():
+    policy = read_json(POLICY)
+    if not isinstance(policy, dict) or set(policy) != {'usb_port', 'vendor', 'product', 'uid', 'enabled'}:
+        raise ValueError('invalid touchscreen policy')
+    if (not isinstance(policy['usb_port'], str) or not re.fullmatch(r'[1-9][0-9]*-[1-9][0-9]*(?:\.[1-9][0-9]*)*', policy['usb_port'])
+            or any(not isinstance(policy[k], str) or not re.fullmatch(r'[0-9a-f]{4}', policy[k]) for k in ('vendor', 'product'))
+            or type(policy['uid']) is not int or policy['uid'] < 1000 or type(policy['enabled']) is not bool):
+        raise ValueError('invalid touchscreen identity or gate')
+    if policy['uid'] == pwd.getpwnam('initiativetracker').pw_uid:
+        raise PermissionError('application UID is not a desktop')
+    pwd.getpwuid(policy['uid'])
+    console = read_json(CONSOLE_POLICY)
+    if console != {'uid': policy['uid'], 'enabled': True}:
+        raise PermissionError('commissioned physical console required')
+    return policy
+
+
+def command(*argv, timeout=5):
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    if result.returncode:
+        raise RuntimeError('fixed local command failed')
+    return result.stdout.strip()
+
+
+def active(unit):
+    result = subprocess.run(['/usr/bin/systemctl', 'is-active', unit],
+                            capture_output=True, text=True, timeout=5)
+    return result.returncode == 0 and result.stdout.strip() == 'active'
+
+
+def device_generation(policy):
+    """Require one current touchscreen evdev on the exact physical USB port."""
+    usb = Path('/sys/bus/usb/devices') / policy['usb_port']
+    try:
+        root = usb.resolve(strict=True)
+        if ((root / 'idVendor').read_text().strip(), (root / 'idProduct').read_text().strip()) != (policy['vendor'], policy['product']):
+            return None
+        numbers = ((root / 'busnum').read_text().strip(), (root / 'devnum').read_text().strip())
+        if any(not value.isdecimal() for value in numbers):
+            return None
+        found = []
+        for event in Path('/sys/class/input').glob('event*'):
+            target = event.resolve(strict=True)
+            if root not in target.parents:
+                continue
+            node = Path('/dev/input') / event.name
+            info = node.stat()
+            if not stat.S_ISCHR(info.st_mode):
+                continue
+            properties = command('/usr/bin/udevadm', 'info', '--query=property', '--name=' + str(node))
+            if 'ID_INPUT_TOUCHSCREEN=1' in properties.splitlines():
+                found.append('|'.join((*numbers, str(target), str(info.st_ino), str(info.st_rdev))))
+        if len(found) != 1:
+            return None
+        if ((root / 'busnum').read_text().strip(), (root / 'devnum').read_text().strip()) != numbers:
+            return None
+        return found[0]
+    except (FileNotFoundError, RuntimeError, subprocess.TimeoutExpired):
+        # Re-enumeration or udev readiness may be in progress. Require stability.
+        return None
+
+
+def desktop_epoch(uid):
+    """Require one commissioned Labwc process and active LightDM, no PID guess."""
+    if not active(LIGHTDM) or not active(SOCKET):
+        return None
+    matches = []
+    for process in Path('/proc').iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            if process.stat().st_uid != uid or (process / 'comm').read_text().strip() != 'labwc':
+                continue
+            if os.readlink(process / 'exe') != '/usr/bin/labwc':
+                continue
+            start = (process / 'stat').read_text().rsplit(')', 1)[1].split()[19]
+            matches.append(process.name + ':' + start)
+        except (FileNotFoundError, ProcessLookupError, PermissionError):
+            continue
+    return matches[0] if len(matches) == 1 else None
+
+
+def observe(old, *, boot, policy, generation, desktop, now):
+    """Pure decision; no service action. A new compositor establishes a baseline."""
+    if not math.isfinite(now) or now < 0:
+        raise ValueError('invalid monotonic time')
+    key = json.dumps(policy, sort_keys=True)
+    if old is None or old.get('boot') != boot:
+        old = {'boot': boot, 'policy': key, 'desktop': None, 'baseline': None,
+               'candidate': None, 'since': None, 'last': now, 'attempts': []}
+    if set(old) != {'boot', 'policy', 'desktop', 'baseline', 'candidate', 'since', 'last', 'attempts'}:
+        raise ValueError('invalid recovery state')
+    if (not isinstance(old['attempts'], list) or len(old['attempts']) > MAX_RESTARTS
+            or any(type(t) not in (int, float) or not 0 <= t <= now for t in old['attempts'])
+            or old['attempts'] != sorted(old['attempts'])
+            or type(old['last']) not in (int, float) or not 0 <= old['last'] <= now
+            or (old['since'] is not None and (type(old['since']) not in (int, float) or not 0 <= old['since'] <= now))
+            or any(old[k] is not None and not isinstance(old[k], str) for k in ('desktop', 'baseline', 'candidate'))):
+        raise ValueError('invalid recovery observation')
+    state = dict(old, attempts=list(old['attempts']), last=now)
+    if old['policy'] != key or (desktop is not None and old['desktop'] != desktop):
+        state.update(policy=key, desktop=desktop, baseline=None, candidate=None, since=None)
+    if not generation or not desktop:
+        state.update(candidate=None, since=None)
+        return state, 'WAIT_DEVICE_OR_DESKTOP'
+    if (state['candidate'] != generation or state['since'] is None
+            or now - old['last'] > MAX_SAMPLE_GAP):
+        state.update(candidate=generation, since=now)
+        return state, 'WAIT_STABLE'
+    if now - state['since'] < STABLE_SECONDS:
+        return state, 'WAIT_STABLE'
+    if state['baseline'] is None:
+        state['baseline'] = generation
+        return state, 'BASELINE'
+    if state['baseline'] == generation:
+        return state, 'HEALTHY_GENERATION'
+    if not policy['enabled']:
+        return state, 'WOULD_RESTART'
+    if len(state['attempts']) >= MAX_RESTARTS:
+        return state, 'BOOT_LIMIT'
+    if state['attempts'] and now - state['attempts'][-1] < COOLDOWN_SECONDS:
+        return state, 'COOLDOWN'
+    return state, 'RESTART_READY'
+
+
+def consume(state, now):
+    """Persist the attempt before scheduling a restart; do not replay it."""
+    return dict(state, baseline=state['candidate'], attempts=[*state['attempts'], now])
+
+
+def updater_running():
+    for process in Path('/proc').iterdir():
+        if not process.name.isdecimal():
+            continue
+        try:
+            args = (process / 'cmdline').read_bytes().split(b'\0')
+        except (FileNotFoundError, ProcessLookupError):
+            continue
+        if any(path in args for path in UPDATERS):
+            return True
+    return False
+
+
+@contextmanager
+def recovery_guards():
+    """Match existing lock order. A busy or unsettled controller is not interrupted."""
+    with ExitStack() as stack:
+        paths = (Path('/run/lock/initiativetracker-updater.lock'),) + tuple(
+            NETWORK / name for name in ('boot-fallback.lock', 'control.lock', 'return-transition.lock'))
+        for path in paths:
+            protected_dir(path.parent, sticky=True)
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+            stream = stack.enter_context(os.fdopen(fd, 'r+b'))
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or (info.st_uid, info.st_gid) != (0, 0)
+                    or info.st_nlink != 1 or info.st_mode & 0o022):
+                raise PermissionError('unsafe recovery lock')
+            try:
+                fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                yield False
+                return
+            entry = path.lstat()
+            if (entry.st_dev, entry.st_ino) != (info.st_dev, info.st_ino):
+                raise PermissionError('recovery lock changed')
+        if updater_running():
+            yield False
+            return
+        for name, terminal in JOURNALS.items():
+            data = read_json(NETWORK / name, missing=True)
+            if data is not None and (not isinstance(data, dict) or data.get('state') not in terminal):
+                yield False
+                return
+        yield True
+
+
+def tick():
+    policy = load_policy()
+    boot = Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+    now = time.monotonic()
+    state, decision = observe(read_json(STATE, missing=True), boot=boot, policy=policy,
+                              generation=device_generation(policy), desktop=desktop_epoch(policy['uid']), now=now)
+    write_state(state)
+    if decision != 'RESTART_READY':
+        print('TOUCH_RECOVERY=' + decision)
+        return
+    with recovery_guards() as permitted:
+        if not permitted:
+            print('TOUCH_RECOVERY=DEFER_BUSY_OR_TRANSITION')
+            return
+        if (load_policy() != policy or device_generation(policy) != state['candidate']
+                or desktop_epoch(policy['uid']) != state['desktop'] or updater_running()):
+            print('TOUCH_RECOVERY=DEFER_CHANGED')
+            return
+        write_state(consume(state, time.monotonic()))
+        # Only schedule the fixed desktop job; release the shared locks
+        # immediately. Never stop the app, NetworkManager, broker, or timers.
+        # Holding controller locks while waiting for desktop shutdown can
+        # deadlock an in-flight UI status request. The independent controllers
+        # remain responsible for transitions and rollback throughout.
+        command('/usr/bin/systemctl', '--no-block', 'restart', LIGHTDM)
+        print('TOUCH_RECOVERY=DESKTOP_RESTART_REQUESTED')
+
+
+def main():
+    if os.geteuid() != 0 or len(sys.argv) != 1:
+        raise PermissionError('run the protected hub watchdog unit only')
+    try:
+        tick()
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.SubprocessError) as exc:
+        print('TOUCH_RECOVERY_REFUSED=' + type(exc).__name__, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -494,3 +494,58 @@ be preserved. A separately reviewed, exact predecessor/candidate
 two-file broker/service update and rollback is required; do not run the
 original create-only installer again on the already upgraded Pi. No live
 application, network profile, HTTPS or satellite change is performed here.
+
+## Physical acceptance corrective increment: touchscreen fallback
+
+The corrected native broker passed 60 consecutive live requests with one
+unchanged process and zero restarts. During subsequent repeated network
+switching, the owner reported a frozen touchscreen and unsuccessful
+association to the visible private hotspot from two clients. Wired
+maintenance access showed the Pi/application/broker still healthy, low load,
+no recorded throttling, a confirmed hotspot, settled journals, and an active
+Labwc process. The kernel recorded two unintentional Waveshare USB HID
+disconnect/re-enumerations near the switch. A nonexclusive evdev test received
+real input after re-enumeration, but touch did not operate the interface.
+Restarting LightDM alone restored the desktop. This supports a targeted
+desktop fallback, not proof of a generic compositor freeze detector, a
+defective cable, or a common cause with the Wi-Fi association issue.
+
+Draft a separate hub-only root watchdog and inactive service/timer. Poll
+the exact commissioned USB port/vendor/product, a unique udev-classified
+touchscreen evdev generation, and the commissioned Labwc process epoch.
+Establish a stable baseline; detect a changed generation under the same
+desktop only after 20 seconds of stable observations. Missing, ambiguous,
+flapping or unclassified devices are not grounds for restart. A replacement
+desktop establishes a new baseline. The deliberate tradeoff is one desktop
+restart after a stable unexpected re-enumeration, even if touch may already
+have recovered. This does not detect unrelated frozen GUI states.
+
+Commissioning requires a separately reviewed root-owned 0600 policy
+at /etc/initiativetracker/touch-recovery.json, initially enabled=false,
+with keys usb_port, vendor, product, uid, enabled. The physical console
+policy must agree with the ordinary UID. Use observation-only mode to
+verify the actual USB classification, topology, unique compositor process
+and repeated sampling on the Pi; do not enable the action on this evidence
+alone. No policy, units, service enablement, installer integration or live
+activation are included on the installed Pi by this draft increment.
+
+If separately armed, an independent fixed LightDM-only restart may be
+scheduled after revalidating the exact stable device, same desktop and
+policy, and acquiring existing updater/controller locks non-blockingly
+with terminal journals and no active known updater. Persist a consumed
+incident and attempt count before scheduling the asynchronous systemd job;
+release shared locks immediately to avoid deadlock with UI shutdown.
+No retry of the same generation, at least five minutes between attempts,
+maximum two restart requests per boot. These gates coordinate existing
+known actors; they cannot prevent a concurrent administrator from starting
+an unrelated job. The app, broker, timers, network profiles, certificates
+and data are not restarted or modified. No web or remote restart endpoint
+or privilege escalation for the kiosk account.
+
+Pure policy fixtures cover stable/unstable samples, observation-only mode,
+one attempt per incident, cooldown/cap, compositor replacement, changed
+policy, invalid state, and guard/recheck before the one fixed restart
+command. Exact-head CI and actual device observation, controlled restart,
+update/transition deferral, runtime unit sandbox and rollback qualification
+remain required. The Wi-Fi association failure is a separate blocker;
+restarting the desktop is not assumed to correct it. Keep PR draft.
