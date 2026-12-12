@@ -261,13 +261,27 @@ public sealed class PhysicalHubNetworkRecoveryTests
         Assert.Contains("Save Wi-Fi (do not switch)", html);
         Assert.Contains("type=\"password\"", html);
         Assert.Contains("data-touch-keyboard", html);
-        Assert.Contains("data:image/svg+xml;base64,", html);
+        // Razor HTML-encodes attribute values (including the '+' in the
+        // MIME type). Inspect the actual decoded image attribute, not an
+        // unescaped substring of the raw response.
+        var qr = System.Text.RegularExpressions.Regex.Match(html,
+            @"<img\s+src=""([^""]+)""\s+alt=""Join the hub[^""]+private Wi-Fi""");
+        Assert.True(qr.Success, "Physical Wi-Fi QR image is missing.");
+        var qrSource = WebUtility.HtmlDecode(qr.Groups[1].Value);
+        const string prefix = "data:image/svg+xml;base64,";
+        Assert.StartsWith(prefix, qrSource, StringComparison.Ordinal);
+        var svg = System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(qrSource[prefix.Length..]));
+        var image = System.Xml.Linq.XDocument.Parse(svg);
+        Assert.Equal("svg", image.Root?.Name.LocalName);
+        Assert.NotEmpty(image.Root!.Elements());
+        Assert.DoesNotContain("fixturepassword", svg);
         Assert.DoesNotContain("fixturepassword", html);
         var token = await physical.Token(Route);
         var reads = recovery.QrReads;
         var legacyHtml = await (await legacy.Send(Route)).Content.ReadAsStringAsync();
         Assert.DoesNotContain("data-touch-keyboard", legacyHtml);
-        Assert.DoesNotContain("Join the hub's private Wi-Fi", legacyHtml);
+        Assert.DoesNotContain("Join the hub's private Wi-Fi", WebUtility.HtmlDecode(legacyHtml));
+        Assert.DoesNotContain("data:image/svg+xml;base64,", WebUtility.HtmlDecode(legacyHtml));
         Assert.Equal(HttpStatusCode.NotFound, (await remote.Send(Route)).StatusCode);
         Assert.Equal(reads, recovery.QrReads);
         FormUrlEncodedContent Credentials(string password) => new(new Dictionary<string, string>

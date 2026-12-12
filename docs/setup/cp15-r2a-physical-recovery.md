@@ -718,3 +718,28 @@ when no exact-state command snapshot is available. The existing browser
 assertions, including the absence of mutation forms in read-only mode,
 are unchanged. Exact-head qualification of the credential increment and
 this correction is still required.
+
+### QR regression qualification correction
+
+Exact-head cdc75889 passed four of six workflows, including private HTTPS
+443, Windows portable, fresh installer and branding documentation.
+Linux integrated application tests in the remaining two workflows reported
+298 passed, three skipped and one failed, at the newly added QR assertion
+in CredentialEntryAndQrRemainPhysicalAndDoNotEchoOrSwitch. The assertion
+expected a literal unescaped MIME type in Razor HTML. Inspect the actual
+QR image src attribute after HTML decoding, verify the exact data URI
+prefix, decode its Base64 bytes and parse the SVG root and nonempty image
+content; retain no-plaintext-password assertions. Also decode legacy
+read-only HTML for the negative image/alt checks. This is a test-only
+correction for the likely HTML encoding mismatch, not proof that the
+previous response rendered the correct QR. Exact-head CI must establish
+that the stronger attribute/content and subsequent credential checks
+actually pass. No changes to the installed hub or satellite.
+
+Owner intends to use the existing commissioned 0.1.7 hub and unchanged
+satellite for today's game. Core native offline recovery has been
+physically qualified; full portable onboarding and satellite
+reconnection on this exact baseline have not. Keep current installed
+components and existing profile/origin. Check actual same-network
+satellite display and live update before relying on it; no automatic
+Wi-Fi following claim, fresh installer, pre-game deployment, or merge.
