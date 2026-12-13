@@ -47,6 +47,8 @@ public class QrModel : PageModel
         var svg =
             qrCode.GetGraphic(8);
 
+        Response.Headers.CacheControl = "no-store, private";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
         return Content(
             svg,
             "image/svg+xml");

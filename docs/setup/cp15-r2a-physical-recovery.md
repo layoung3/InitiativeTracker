@@ -743,3 +743,50 @@ reconnection on this exact baseline have not. Keep current installed
 components and existing profile/origin. Check actual same-network
 satellite display and live update before relying on it; no automatic
 Wi-Fi following claim, fresh installer, pre-game deployment, or merge.
+
+## Game-session blocker — secure browser invitation cutover
+
+Owner reports the December 12 game joined via QR (apparently the
+initiative-*.local:5000 URL), loaded player characters, logged in as DM
+and added NPCs. DM adding an existing player character, player joining
+initiative and opening the character portrait interface prompted browser
+file downloads and did not work. The game could not use the tracker.
+No HTTP trace or downloaded file contents were supplied; the installed
+0.1.7 source establishes a consistent failure mechanism, not a recorded
+on-device response. TrackerUrlService prioritizes legacy PublicBaseUrl
+and friendly HTTP discovery even when trusted browser TLS is enabled.
+SecureAccess explicitly requires trusted HTTPS for AddPlayerCharacter,
+JoinEncounter, UpdateEncounterInitiative, SetHpPrivacy and /appearance.
+Both browser guards could return a bare HTTP 426 with no navigable
+explanation. Keep those authority gates; do not weaken ownership,
+antiforgery, HP privacy, certificate or approval requirements.
+
+Prioritize this blocker over remaining interface polish. Base: the QR
+qualification revision 148e6cf1 passed all six workflows. Preserve its
+network page, native controller and desktop/watchdog work.
+Use a dedicated browser invitation base from the configured trusted
+origin when TLS is enabled, including setup player/DM/display/network
+QRs and DM invitation links, regardless of legacy LAN configuration or
+untrusted Host/forwarded headers. Preserve ordinary LAN discovery and
+existing satellite URL/profile; no automatic Wi-Fi following or remote
+DNS publication. TLS disabled retains legacy development behavior; TLS
+enabled but unavailable never advertises an insecure substitute.
+Prevent caching invitation QR responses. Give protected HTTP refusals
+an explicit non-cacheable HTML page and fixed secure entry links, without
+redirecting or replaying the original mutation, echoing request data,
+relaxing status or moving credentials between origins. Media failures
+stay non-image refusals. Add a nonfloating warning on legacy gameplay
+pages (not the satellite display).
+
+Add fixture tests for legacy override precedence, canonical 443/5445
+URLs, actual setup/DM QR SVG and PNG payloads, read-only physical access,
+legacy HTTP refusal with no mutation, approved HTTPS DM add and player
+join/update/HP privacy/portrait navigation. Retain all existing security
+regressions. Exact-head CI and actual iOS/mobile offline hotspot game
+journey are release gates. Test using new QR or manual canonical HTTPS
+entry with existing player profiles, not just the health endpoint:
+DM/player secure login and approval, both ways of adding characters,
+initiative/turn changes, HP privacy, portrait access/upload, NPCs and
+satellite live updates, no downloads. Qualify actual DNS/443 reachability
+on offline AP and changed external networks separately (R2B). No live
+update, merge or broad infrastructure changes in this increment.

@@ -1,6 +1,7 @@
 ﻿using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using InitiativeTracker.Web.Infrastructure;
 
 namespace InitiativeTracker.Web.Services;
 
@@ -12,15 +13,20 @@ public class TrackerUrlService
     private readonly HubIdentityService
         _hubIdentity;
 
+    private readonly ITrustedBrowserOrigin _browserOrigin;
+
     public TrackerUrlService(
         IConfiguration configuration,
-        HubIdentityService hubIdentity)
+        HubIdentityService hubIdentity,
+        ITrustedBrowserOrigin browserOrigin)
     {
         _configuration =
             configuration;
 
         _hubIdentity =
             hubIdentity;
+
+        _browserOrigin = browserOrigin;
     }
 
 
@@ -126,12 +132,22 @@ public class TrackerUrlService
     }
 
 
+    /// <summary>
+    /// Browser invitations must use the configured trusted origin whenever
+    /// browser TLS is commissioned. The LAN discovery/base URL is deliberately
+    /// unchanged for compatibility. Never derive HTTPS authority from Host or
+    /// forwarded headers, or silently fall back to HTTP during a TLS outage.
+    /// </summary>
+    public string GetBrowserBaseUrl(HttpRequest request) =>
+        _browserOrigin.Enabled ? _browserOrigin.Origin.TrimEnd('/') : GetBaseUrl(request);
+
+
     public string GetPlayerJoinUrl(
         HttpRequest request,
         string token)
     {
         var baseUrl =
-            GetBaseUrl(request);
+            GetBrowserBaseUrl(request);
 
         return
             $"{baseUrl}/join?t=" +
@@ -143,7 +159,7 @@ public class TrackerUrlService
         HttpRequest request)
     {
         return
-            $"{GetBaseUrl(request)}/join";
+            $"{GetBrowserBaseUrl(request)}/join";
     }
 
 

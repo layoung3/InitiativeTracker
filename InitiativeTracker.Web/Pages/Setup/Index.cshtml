@@ -36,6 +36,10 @@
             <h2>2 · Join the game</h2>
             <img src="@Model.PlayerQrDataUri" alt="Join this game as a player" class="setup-qr" />
             <p>Game code <strong class="font-monospace">@Model.Session.JoinCode</strong></p>
+            @if (SecureOrigin.Enabled)
+            {
+                <p class="small text-break mb-2">Secure game address: <span>@Model.BrowserBaseUrl</span></p>
+            }
             <a href="/join" class="btn btn-outline-primary">Player Join</a>
         </div></section>
         <section class="card"><div class="card-body">
