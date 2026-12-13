@@ -175,7 +175,7 @@ public static class SecureAccess
             if (context.Request.Path.StartsWithSegments("/secure-access"))
             {
                 Headers(context);
-                if (!origin.TrustedRequest(context)) { context.Response.StatusCode = 426; return; }
+                if (!origin.TrustedRequest(context)) { await BrowserTls.RequireTrustedBrowserAsync(context, origin); return; }
                 if (context.Request.Path.StartsWithSegments("/secure-access/physical") && !origin.Physical(context)) { context.Response.StatusCode = 403; return; }
                 if (HttpMethods.IsPost(context.Request.Method) && context.Request.Headers.Origin.ToString() != origin.Origin)
                 { context.Response.StatusCode = 403; return; }
@@ -225,7 +225,7 @@ public static class SecureAccess
             if (needsPrivate || needsAdmin)
             {
                 Headers(context);
-                if (!origin.TrustedRequest(context)) { context.Response.StatusCode = 426; return; }
+                if (!origin.TrustedRequest(context)) { await BrowserTls.RequireTrustedBrowserAsync(context, origin); return; }
                 if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method) && context.Request.Headers.Origin.ToString() != origin.Origin)
                 { context.Response.StatusCode = 403; return; }
                 var grant = await Current(context);

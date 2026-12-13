@@ -241,12 +241,58 @@ public static class BrowserTls
             path.StartsWithSegments("/dm/network") && handler is "PROVISION" or "VALIDATE" or "ROTATEHOTSPOTPASSWORD" or "UNLOCKNETWORK";
     }
 
+    /// <summary>
+    /// A legacy browser navigation or form submission must not turn into a
+    /// downloaded empty response. Refuse the original request before its
+    /// handler executes and offer fresh, fixed HTTPS entry points. Do not
+    /// replay POST bodies, cookies, invite tokens or request-supplied URLs.
+    /// </summary>
+    public static async Task RequireTrustedBrowserAsync(HttpContext context, ITrustedBrowserOrigin origin)
+    {
+        context.Response.StatusCode = StatusCodes.Status426UpgradeRequired;
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.Pragma = "no-cache";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+        context.Response.Headers["X-Frame-Options"] = "DENY";
+        context.Response.Headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+        // Keep private media failures as non-image failures, not an HTML
+        // document posing as a portrait. HEAD must not send a body.
+        if (context.Request.Path.StartsWithSegments("/media"))
+        {
+            context.Response.ContentType = "text/plain; charset=utf-8";
+            if (!HttpMethods.IsHead(context.Request.Method))
+                await context.Response.WriteAsync("Trusted HTTPS is required.", context.RequestAborted);
+            return;
+        }
+        context.Response.ContentType = "text/html; charset=utf-8";
+        if (HttpMethods.IsHead(context.Request.Method)) return;
+        var safeOrigin = WebUtility.HtmlEncode(origin.Origin.TrimEnd('/'));
+        var html = $$"""
+            <!doctype html>
+            <html lang="en"><head><meta charset="utf-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>Secure connection required - InitiativeTracker</title>
+            <style>body{font:1rem system-ui,sans-serif;max-width:38rem;margin:2rem auto;padding:1rem;line-height:1.5} a{display:block;padding:.65rem 0;overflow-wrap:anywhere}</style>
+            </head><body><main>
+            <h1>Secure connection required</h1>
+            <p>This action was not performed. Open the trusted HTTPS hub, sign in, and try again.</p>
+            <p>Join the same Wi-Fi as the hub. If you already have a player profile, use your existing profile or its recovery key rather than creating a duplicate.</p>
+            <a href="{{safeOrigin}}/join">Open secure player join</a>
+            <a href="{{safeOrigin}}/dm/login">Open secure DM login</a>
+            <a href="{{safeOrigin}}/display/pair">Open secure display pairing</a>
+            <p>If the secure address cannot be reached, check the hub's network status. Do not bypass certificate warnings.</p>
+            </main></body></html>
+            """;
+        await context.Response.WriteAsync(html, context.RequestAborted);
+    }
+
     public static async Task Guard(HttpContext context, RequestDelegate next)
     {
         var store = context.RequestServices.GetRequiredService<BrowserCertificateStore>();
         var origin = context.RequestServices.GetRequiredService<ITrustedBrowserOrigin>();
         if (context.Request.Path.StartsWithSegments("/secure-access") && !origin.Enabled) { context.Response.StatusCode = 404; return; }
-        if (context.Request.Path.StartsWithSegments("/secure-access") && !origin.TrustedRequest(context)) { context.Response.StatusCode = 426; return; }
+        if (context.Request.Path.StartsWithSegments("/secure-access") && !origin.TrustedRequest(context)) { await RequireTrustedBrowserAsync(context, origin); return; }
         if (store.StatusProbe(context)) { await next(context); return; } // Status only; never general authority.
         if (store.Settings.Enabled && context.Connection.LocalPort == store.Settings.Port && !origin.TrustedRequest(context))
         { context.Response.StatusCode = 421; context.Response.Headers.CacheControl = "no-store"; return; }
@@ -254,7 +300,7 @@ public static class BrowserTls
         // Existing .local/IP gameplay origins retain their current migration behavior.
         if (store.Settings.Enabled && (Sensitive(context.Request) ||
             string.Equals(context.Request.Host.Host, store.Settings.Host, StringComparison.OrdinalIgnoreCase)) && !origin.TrustedRequest(context))
-        { context.Response.StatusCode = 426; context.Response.Headers.CacheControl = "no-store"; return; }
+        { await RequireTrustedBrowserAsync(context, origin); return; }
         // Canonical browser WebSocket handshakes carry Origin. Keep legacy HTTP
         // gameplay migration independent; do not accept a cross-site upgrade at 443.
         if (store.Settings.KernelRedirect && context.Request.Path.StartsWithSegments("/hubs/encounter") &&

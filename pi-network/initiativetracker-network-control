@@ -20,6 +20,7 @@ STATE = Path('/var/lib/initiativetracker-network')
 GATE = Path('/etc/initiativetracker/network/live-switch.enabled')
 RECOVERY = 'InitiativeTracker-Recovery'
 DEVICE = 'wlan0'
+DISCONNECTED = ('', '--', 'unknown')
 NAME = re.compile(r'[A-Za-z0-9_.:-]{1,80}\Z')
 FINAL = ('completed', 'recovered')
 STATES = ('pending', 'target_validated', 'restore_previous', 'activate_recovery', 'recovered', 'completed')
@@ -47,7 +48,8 @@ def command(*args, timeout=20):
 
 
 def current():
-    return command('-g', 'GENERAL.CONNECTION', 'device', 'show', DEVICE).splitlines()[0]
+    lines = command('-g', 'GENERAL.CONNECTION', 'device', 'show', DEVICE).splitlines()
+    return lines[0] if lines else ''
 
 
 def profiles():
@@ -145,12 +147,79 @@ def recover(path,d):
     return 'RECOVERY_FAILED_RETRY_NEXT_TIMER'
 
 
+def pending_return():
+    path = STATE / 'return-transition.json'
+    if path.is_symlink(): return True
+    if not path.exists(): return False
+    try:
+        if not path.is_file() or path.stat().st_size > 8192: return True
+        value = json.loads(path.read_text())
+        return not isinstance(value, dict) or value.get('state') not in ('confirmed', 'rolled_back', 'failed')
+    except (OSError, ValueError):
+        return True
+
+
+def recovery_profile_uuid():
+    # Select the unique commissioned AP, not a similarly named connection.
+    matches = []
+    for line in command('-t', '-f', 'UUID,NAME', 'connection', 'show').splitlines():
+        parts = line.split(':', 1)
+        if len(parts) == 2 and parts[1] == RECOVERY:
+            matches.append(str(uuid.UUID(parts[0])))
+    if len(matches) != 1:
+        raise ValueError('expected one private hotspot profile')
+    ident = matches[0]
+    fields = command('--escape', 'no', '-g',
+        'connection.id,connection.interface-name,802-11-wireless.mode,ipv4.method,ipv4.addresses,ipv6.method',
+        'connection', 'show', 'uuid', ident).splitlines()
+    if fields != [RECOVERY, DEVICE, 'ap', 'shared', '10.84.0.1/24', 'disabled']:
+        raise ValueError('private hotspot profile does not match commissioned settings')
+    return ident
+
+
+def disconnected_hotspot(d):
+    """An explicit recovery from no connection, never a switch from a live one.
+
+    Both existing controller locks are held by run(). No previous link exists
+    to restore, so this does not create a normal return/confirmation journal.
+    """
+    if not enabled():
+        raise PermissionError('live switching disabled')
+    if (d and d['state'] not in FINAL) or pending_return():
+        raise ValueError('another transition requires recovery')
+    ident = recovery_profile_uuid()
+    # Recheck immediately before activation. An associating device may have
+    # no usable address yet; only NetworkManager's disconnected state qualifies.
+    if current() not in DISCONNECTED or not command('-g', 'GENERAL.STATE', 'device', 'show', DEVICE).startswith('30 '):
+        raise ValueError('Wi-Fi is not fully disconnected; refresh status')
+    command('--wait', '25', 'connection', 'up', 'uuid', ident, 'ifname', DEVICE, timeout=35)
+    active = [line.split(':', 1)[0] for line in
+        command('-t', '-f', 'UUID,DEVICE', 'connection', 'show', '--active').splitlines()
+        if line.endswith(':' + DEVICE)]
+    if active != [ident] or current() != RECOVERY or not command('-g', 'GENERAL.STATE', 'device', 'show', DEVICE).startswith('100 '):
+        raise RuntimeError('private hotspot activation not verified')
+    print('EXECUTED_ACTION=HOTSPOT_RECOVERED')
+
+
+def require_transition(d, expected):
+    if not isinstance(expected, str):
+        raise ValueError('invalid transition identity')
+    try:
+        valid = str(uuid.UUID(expected)) == expected
+    except ValueError:
+        valid = False
+    if not valid or not d or d['state'] != 'pending' or d['id'] != expected:
+        raise ValueError('transition changed or no longer pending; refresh')
+
+
 def run(args):
     if os.geteuid() != 0: raise PermissionError('requires root')
     STATE.mkdir(mode=0o700, parents=True,exist_ok=True)
     fd=os.open(STATE/'control.lock', os.O_CREAT|os.O_RDWR,0o600)
-    with os.fdopen(fd,'r+') as lock:
+    # Use the same fixed lock order as the boot fallback and return controller.
+    with os.fdopen(fd,'r+') as lock, (STATE/'return-transition.lock').open('a+b') as returning:
         fcntl.flock(lock,fcntl.LOCK_EX)
+        fcntl.flock(returning,fcntl.LOCK_EX)
         path=STATE/'transition.json'
         d=load(path)
         active=current()
@@ -158,12 +227,27 @@ def run(args):
         print('N64C_LIVE_ENABLED='+str(enabled()).lower())
         print('ACTIVE_PROFILE='+active)
         print('JOURNAL_STATE='+(d['state'] if d else 'none'))
+        print('TRANSITION_ID='+(d['id'] if d and d['state']=='pending' else ''))
+        print('TRANSITION_DEADLINE_UTC='+(d['deadline_utc'] if d and d['state']=='pending' else ''))
         print('RECOMMENDATION='+decision)
+        expected=getattr(args,'transition_id','')
+        if expected and args.action not in ('confirm','cancel'):
+            raise ValueError('unexpected transition identity')
         if args.action == 'status': print('EXECUTED_ACTION=NONE'); return
+        if args.action == 'recover-hotspot':
+            if args.execute != 'CONFIRM_RECOVERY': raise ValueError('explicit recovery confirmation required')
+            disconnected_hotspot(d); return
         if args.action == 'begin':
             if args.execute != 'CONFIRM_DISCONNECT': raise ValueError('explicit confirmation required')
+            if pending_return(): raise ValueError('saved Wi-Fi return pending')
             begin(path,args.target,args.seconds); return
+        if args.action == 'cancel':
+            require_transition(d,expected)
+            if not enabled(): raise PermissionError('live switching disabled')
+            update(path,d,'restore_previous','operator_cancelled_exact_transition')
+            print('EXECUTED_ACTION='+recover(path,d)); return
         if args.action == 'confirm':
+            if expected: require_transition(d,expected)
             if not d or d['state']!='pending' or datetime.now(timezone.utc)>=parse(d['deadline_utc']) or active!=d['target']:
                 raise ValueError('target not active or confirmation window expired')
             if not enabled(): raise PermissionError('live switching disabled')
@@ -181,7 +265,8 @@ def run(args):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
-    p.add_argument('action',choices=('status','tick','begin','confirm'))
+    p.add_argument('action',choices=('status','tick','begin','confirm','cancel','recover-hotspot'))
+    p.add_argument('--transition-id',default='')
     p.add_argument('--target',default=RECOVERY)
     p.add_argument('--seconds',type=int,default=180)
     p.add_argument('--execute',default='')

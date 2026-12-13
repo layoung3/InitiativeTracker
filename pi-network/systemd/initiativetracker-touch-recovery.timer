@@ -1,0 +1,11 @@
+[Unit]
+Description=InitiativeTracker touchscreen re-enumeration observations
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=10s
+AccuracySec=1s
+Unit=initiativetracker-touch-recovery.service
+
+[Install]
+WantedBy=timers.target

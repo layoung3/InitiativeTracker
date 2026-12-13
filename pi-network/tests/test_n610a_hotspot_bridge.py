@@ -29,7 +29,8 @@ class Tests(TestCase):
             self.assertEqual(args[args.index('--seconds')+1],'180')
     def test_confirm_uses_existing_controller(self):
         with patch.object(helper.os,'geteuid',return_value=0),patch.object(helper.subprocess,'run') as run:
-            run.return_value.returncode=0;run.return_value.stdout='ok'
+            # The actual controller acknowledges confirmation with this exact marker.
+            run.return_value.returncode=0;run.return_value.stdout='EXECUTED_ACTION=CONFIRMED\n'
             helper.execute('confirm-hotspot')
             self.assertEqual(run.call_args.args[0],[helper.RECOVERY,'confirm'])
 if __name__=='__main__': main()

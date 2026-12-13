@@ -48,6 +48,8 @@ public class IndexModel : PageModel
 
     public string DisplayQrDataUri { get; private set; } = string.Empty;
 
+    public string BrowserBaseUrl { get; private set; } = string.Empty;
+
     public string DmLoginUrl { get; private set; } =
         string.Empty;
 
@@ -79,9 +81,10 @@ public class IndexModel : PageModel
 
         var baseUrl =
             _trackerUrl
-                .GetBaseUrl(
+                .GetBrowserBaseUrl(
                     Request)
                 .TrimEnd('/');
+        BrowserBaseUrl = baseUrl;
 
 
         DmLoginUrl =

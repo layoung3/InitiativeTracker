@@ -147,4 +147,101 @@ public sealed class NetworkCommandBridge(IConfiguration configuration)
             return (false, "Network bridge is unavailable or timed out.");
         }
     }
+
+    // The versioned exact-state protocol has no fallback to legacy mutations.
+    // Its additional root-side gate is independent from this app configuration.
+    public async Task<PhysicalWebNetworkState?> ReadPhysicalStateAsync(CancellationToken cancellationToken)
+    {
+        using var response = await PhysicalRequestAsync("snapshot", null, TimeSpan.FromSeconds(55), cancellationToken);
+        return response is null ? null : PhysicalWebNetworkState.Parse(response.RootElement);
+    }
+
+    public async Task<(bool Success, string Message)> RunPhysicalAsync(
+        string action, string? identity, CancellationToken cancellationToken)
+    {
+        if (action == "snapshot" || !PhysicalWebNetworkState.ValidRequest(action, identity))
+            return (false, "Invalid physical network operation.");
+        using var response = await PhysicalRequestAsync(action, identity, TimeSpan.FromSeconds(125), cancellationToken);
+        if (response is null) return (false, "Physical controller unavailable.");
+        var reply = response.RootElement;
+        if (reply.ValueKind != JsonValueKind.Object ||
+            !reply.TryGetProperty("ok", out var ok) || ok.ValueKind != JsonValueKind.True)
+            return (false, "Physical controller refused the operation.");
+        if (action.StartsWith("begin-", StringComparison.Ordinal) &&
+            (!reply.TryGetProperty("requested", out var requested) || requested.ValueKind != JsonValueKind.True))
+            return (false, "Switch receipt unavailable.");
+        return (true, "Physical controller acknowledged the operation.");
+    }
+
+    public async Task<bool> StagePhysicalWifiAsync(string ssid, string password, CancellationToken cancellationToken)
+    {
+        if (!Enabled || !PhysicalWebNetworkState.ValidCredentials(ssid, password)) return false;
+        var request = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new
+        {
+            action = "physical-v1-stage-wifi", uuid = new { ssid, password }
+        }) + "\n");
+        try
+        {
+            using var response = await PhysicalExchangeAsync(request, TimeSpan.FromSeconds(65), cancellationToken);
+            if (response is null) return false;
+            var reply = response.RootElement;
+            return reply.ValueKind == JsonValueKind.Object &&
+                reply.TryGetProperty("ok", out var ok) && ok.ValueKind == JsonValueKind.True &&
+                reply.TryGetProperty("saved", out var saved) && saved.ValueKind == JsonValueKind.True &&
+                reply.TryGetProperty("uuid", out var uuid) && uuid.ValueKind == JsonValueKind.String &&
+                PhysicalWebNetworkState.CanonicalId(uuid.GetString());
+        }
+        finally
+        {
+            // Best effort cleanup of the temporary serialized request buffer.
+            System.Security.Cryptography.CryptographicOperations.ZeroMemory(request);
+        }
+    }
+
+    private Task<JsonDocument?> PhysicalRequestAsync(
+        string action, string? identity, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (!Enabled || !PhysicalWebNetworkState.ValidRequest(action, identity))
+            return Task.FromResult<JsonDocument?>(null);
+        var request = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new { action = "physical-v1-" + action, uuid = identity }) + "\n");
+        return PhysicalExchangeAsync(request, timeout, cancellationToken);
+    }
+
+    private async Task<JsonDocument?> PhysicalExchangeAsync(
+        byte[] request, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        if (!Enabled || request.Length > 1025) return null;
+        try
+        {
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            deadline.CancelAfter(timeout);
+            using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(SocketPath), deadline.Token);
+            using var stream = new NetworkStream(socket, ownsSocket: false);
+            await stream.WriteAsync(request, deadline.Token);
+
+            // Bounded newline frame; reject a malformed/oversized response rather
+            // than truncate it or let a StreamReader allocate an unbounded line.
+            using var bytes = new MemoryStream();
+            var buffer = new byte[4096];
+            while (true)
+            {
+                var count = await stream.ReadAsync(buffer.AsMemory(), deadline.Token);
+                if (count == 0) return null;
+                var line = Array.IndexOf(buffer, (byte)'\n', 0, count);
+                if (line >= 0 && line != count - 1) return null;
+                var length = line < 0 ? count : line;
+                if (bytes.Length + length > 32767) return null;
+                bytes.Write(buffer, 0, length);
+                if (line >= 0) return JsonDocument.Parse(bytes.ToArray());
+            }
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException
+            or JsonException or InvalidOperationException)
+        {
+            // No automatic retry of a command: its outcome may be uncertain.
+            return null;
+        }
+    }
+
 }

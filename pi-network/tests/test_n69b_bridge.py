@@ -15,7 +15,20 @@ class BridgeTests(unittest.TestCase):
     @unittest.mock.patch.object(mod.os,'geteuid',return_value=0)
     @unittest.mock.patch.object(mod.subprocess,'run')
     def test_confirm_only(self,run,euid):
-        run.return_value.returncode=0;run.return_value.stdout='';mod.execute('confirm-return');self.assertEqual(run.call_args.args[0],[mod.RETURN,'confirm'])
+        run.return_value.returncode=0;run.return_value.stdout='RETURN_ACTION=CONFIRMED\n';mod.execute('confirm-return');self.assertEqual(run.call_args.args[0],[mod.RETURN,'confirm'])
+    @unittest.mock.patch.object(mod.os,'geteuid',return_value=0)
+    @unittest.mock.patch.object(mod.subprocess,'run')
+    def test_rollback_is_not_confirmation(self,run,euid):
+        run.return_value.returncode=0
+        run.return_value.stdout='RETURN_ACTION=ROLLED_BACK_TO_PRIVATE_HOTSPOT\n'
+        with self.assertRaisesRegex(RuntimeError,'did not confirm'):
+            mod.execute('confirm-return')
+        run.return_value.stdout=''
+        with self.assertRaisesRegex(RuntimeError,'did not confirm'):
+            mod.execute('confirm-hotspot')
+        run.return_value.stdout='EXECUTED_ACTION=CONFIRMED\n'
+        mod.execute('confirm-hotspot')
+
     @unittest.mock.patch.object(mod.os,'geteuid',return_value=1000)
     def test_requires_root(self,euid):
         with self.assertRaises(RuntimeError):mod.execute('status')

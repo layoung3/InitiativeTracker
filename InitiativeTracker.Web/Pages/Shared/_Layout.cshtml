@@ -1,5 +1,6 @@
 @inject InitiativeTracker.Web.Services.BrandingService Branding
 @inject InitiativeTracker.Web.Infrastructure.ITrustedBrowserOrigin SecureOrigin
+@inject InitiativeTracker.Web.Services.IPhysicalHubNetworkRecovery PhysicalRecovery
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -28,9 +29,8 @@
 
 <body data-media-live="@User.Identity?.IsAuthenticated.ToString().ToLowerInvariant()">
     @* Kiosk-only escape hatch. Setup itself stays loopback restricted. *@
-    @if (Context.Connection.RemoteIpAddress is System.Net.IPAddress remote &&
-         System.Net.IPAddress.IsLoopback(remote) &&
-         !User.IsInRole("DM") &&
+    @if (InitiativeTracker.Web.Services.PhysicalHubPageAccess.CanRead(Context, SecureOrigin) &&
+         (!User.IsInRole("DM") || (PhysicalRecovery.Enabled && InitiativeTracker.Web.Services.PhysicalHubPageAccess.CanManage(Context, SecureOrigin))) &&
          !Context.Request.Path.StartsWithSegments("/setup"))
     {
         <nav class="position-fixed bottom-0 end-0 m-3" style="z-index: 1050;" aria-label="Physical hub navigation">
@@ -61,6 +61,19 @@
 
         <main class="app-main"
               role="main">
+            @if (SecureOrigin.Enabled && !Context.Request.IsHttps &&
+                (Context.Request.Path.StartsWithSegments("/join") ||
+                 Context.Request.Path.StartsWithSegments("/player") ||
+                 Context.Request.Path.StartsWithSegments("/dm")))
+            {
+                var dmRoute = Context.Request.Path.StartsWithSegments("/dm");
+                var secureEntry = SecureOrigin.Origin + (dmRoute ? "/dm/login" : "/join");
+                <div class="alert alert-warning m-2" role="status">
+                    <strong>Legacy connection:</strong> Player initiative, portraits and other protected actions require the secure hub.
+                    <a href="@secureEntry" class="alert-link">Open the secure @(dmRoute ? "DM login" : "player join")</a>.
+                    Sign in there before playing. Existing players should recover their profile rather than create a duplicate.
+                </div>
+            }
             @RenderBody()
         </main>
 

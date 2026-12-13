@@ -1,0 +1,22 @@
+[Unit]
+Description=InitiativeTracker commissioned USB touchscreen recovery (gated)
+After=lightdm.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/libexec/initiativetracker/initiativetracker-touch-recovery
+StateDirectory=initiativetracker-desktop-recovery
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/initiativetracker-network /run/lock
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=30s

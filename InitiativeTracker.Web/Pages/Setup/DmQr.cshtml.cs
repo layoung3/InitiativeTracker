@@ -36,7 +36,7 @@ public class DmQrModel : PageModel
 
         var dmLoginUrl =
             _trackerUrl
-                .GetBaseUrl(
+                .GetBrowserBaseUrl(
                     Request)
                 .TrimEnd('/') +
             "/dm/login";
@@ -60,6 +60,8 @@ public class DmQrModel : PageModel
                     8);
 
 
+        Response.Headers.CacheControl = "no-store, private";
+        Response.Headers["Referrer-Policy"] = "no-referrer";
         return File(
             pngBytes,
             "image/png");
